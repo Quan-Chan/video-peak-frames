@@ -228,6 +228,63 @@ test('透明 GIF：png / webp 输出保留透明通道', async () => {
   }
 });
 
+test('透明动图：一张图里多帧时每帧都保留透明通道，间隙保持白色', async () => {
+  // 回归：sharp 0.35 的 blend:'source' 会清空整张底图，旧实现里同一张图有
+  // 多帧时只有最后一帧可见、画布与间隙全变透明。原来的透明测试每张图只有
+  // 1 帧，因此覆盖不到这条路径。
+  for (const format of ['png', 'webp']) {
+    const outDir = path.join(tmp, 'out-alpha-multi-' + format);
+    const manifest = await run({
+      ...BASE,
+      slotsPerSecond: 5,
+      cellWidth: 64,
+      cellHeight: 64,
+      gap: 2,
+      format,
+      input: transparentGif,
+      outDir,
+      dryRun: false,
+    });
+
+    assert.equal(manifest.summary.slots, 4);
+    assert.equal(manifest.summary.filledSlots, 4);
+    assert.equal(manifest.summary.emptySlots, 0);
+
+    const files = (await readdir(outDir)).filter((file) => file.endsWith('.' + format)).sort();
+    assert.equal(files.length, 1);
+
+    const { data, info } = await sharp(path.join(outDir, files[0]))
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    assert.equal(info.channels, 4);
+    // 2x2 格、单格 64x64、间隙 2：134x134。
+    assert.equal(info.width, 134);
+    assert.equal(info.height, 134);
+    const pixel = (x, y) => {
+      const offset = (y * info.width + x) * 4;
+      return [...data.slice(offset, offset + 4)];
+    };
+
+    // 4 格都必须有自己的帧：红方块位置逐帧右移 12px。
+    for (let i = 0; i < 4; i++) {
+      const left = 2 + (i % 2) * 66;
+      const top = 2 + Math.floor(i / 2) * 66;
+      assert.equal(pixel(left + 2, top + 2)[3], 0, `${format} 第 ${i + 1} 格透明底 alpha 应为 0`);
+      const red = pixel(left + 8 + i * 12 + 8, top + 30);
+      assert.ok(
+        red[0] > 180 && red[1] < 60 && red[3] === 255,
+        `${format} 第 ${i + 1} 格红方块缺失或 alpha 异常：${red}`
+      );
+    }
+
+    // 间隙仍是白色不透明，不能被透明画布吃掉。
+    const gapH = pixel(30, 1);
+    const gapV = pixel(67, 30);
+    assert.deepEqual(gapH, [255, 255, 255, 255], `${format} 水平间隙不是不透明白色：${gapH}`);
+    assert.deepEqual(gapV, [255, 255, 255, 255], `${format} 垂直间隙不是不透明白色：${gapV}`);
+  }
+});
+
 test('透明 APNG：同样合成到黑色背景', async () => {
   const outDir = path.join(tmp, 'out-alpha-apng');
   const manifest = await run({

@@ -122,6 +122,30 @@ function emptyMarkSvg(width, height) {
 }
 
 /**
+ * 格子间隙的白色底层（只用于 RGBA 输出）。
+ *
+ * 透明帧要靠 over 混合写进透明画布，才能把源帧的透明像素原样保留下来；
+ * 因此不能先铺一张白色不透明底（那会把透明像素填成白色）。白色只画在
+ * 格子之间的间隙条与四周留白上：帧区域里的透明像素仍是透明的，间隙依旧
+ * 是白的，观感与「白色画布」一致。
+ */
+function gapStripsSvg(width, height, cols, rows, cellWidth, cellHeight, gap) {
+  if (!(gap > 0)) return null;
+  const rects = [];
+  for (let c = 0; c <= cols; c++) {
+    const x = c * (cellWidth + gap);
+    rects.push(`<rect x="${x}" y="0" width="${gap}" height="${height}" fill="#FFFFFF"/>`);
+  }
+  for (let r = 0; r <= rows; r++) {
+    const y = r * (cellHeight + gap);
+    rects.push(`<rect x="0" y="${y}" width="${width}" height="${gap}" fill="#FFFFFF"/>`);
+  }
+  return Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${rects.join('')}</svg>`
+  );
+}
+
+/**
  * 单格合成层：帧本身（或空帧/未用格底色）、空帧横杠、时间码。
  * 返回 sharp 的 overlay 描述，由 composeSheet 一次合到整张画布上，
  * 避免「每格编码成 PNG 再解码回画布」的往返开销。
@@ -132,15 +156,15 @@ function cellOverlays(cell, cellWidth, cellHeight, stamp, left, top) {
   const overlays = [];
 
   if (cell.buffer && !unused) {
-    // 源帧带 alpha（输出 PNG/WebP）时用 4 通道、source 混合模式整块替换：
-    // 默认的 over 会把透明像素与白色画布混合，等于把透明通道丢掉。
+    // 输出 alpha 时画布本身是透明 RGBA，默认的 over 会把源帧的 alpha 原样写出，
+    // 不需要（也不能）用 source 混合：sharp 0.35 的 source 会把整张底图清空，
+    // 同图多帧时除最后一帧外全部丢失、画布与白色间隙也都变成透明。
     const channels = cell.channels === 4 ? 4 : 3;
     overlays.push({
       input: cell.buffer,
       raw: { width: cellWidth, height: cellHeight, channels },
       left,
       top,
-      ...(channels === 4 ? { blend: 'source' } : {}),
     });
   } else {
     overlays.push({
@@ -168,9 +192,9 @@ function pngLevel(quality) {
 /**
  * 合成一张拼图。
  *
- * outputAlpha=true 时画布为 RGBA，含 alpha 的帧按 source 模式整块写入，
- * 透明区域会保留到 PNG/WebP 输出；JPG 不支持透明，调用方应传 false 并
- * 在解码阶段完成黑底合成。
+ * outputAlpha=true 时画布为透明 RGBA，帧按默认的 over 混合写入：源帧的
+ * 透明像素保持 alpha 0，白色只铺在格子间隙（gapStripsSvg），不会把帧的透明
+ * 区域填白。JPG 不支持透明，调用方应传 false 并在解码阶段完成黑底合成。
  */
 export async function composeSheet({
   cells, cellWidth, cellHeight, layout, outFile,
@@ -188,6 +212,12 @@ export async function composeSheet({
   const stamp = annotate ? { pos: stampPos, dir: stampDir } : null;
   const overlays = [];
 
+  // RGBA 输出：先铺白色间隙条，再把每一格 over 上去。
+  if (outputAlpha) {
+    const gaps = gapStripsSvg(width, height, cols, rows, cellWidth, cellHeight, gap);
+    if (gaps) overlays.push({ input: gaps, left: 0, top: 0 });
+  }
+
   for (let i = 0; i < totalCells; i++) {
     const cell = cells[i] ?? { unused: true, empty: true, start: null };
     const left = gap + (i % cols) * (cellWidth + gap);
@@ -200,7 +230,9 @@ export async function composeSheet({
       width,
       height,
       channels: outputAlpha ? 4 : 3,
-      background: outputAlpha ? { r: 255, g: 255, b: 255, alpha: 1 } : '#FFFFFF',
+      // 透明通道输出必须从透明画布起步，帧的透明像素才能保留；
+      // 白色只由 gapStripsSvg 画在格子间隙上。
+      background: outputAlpha ? { r: 255, g: 255, b: 255, alpha: 0 } : '#FFFFFF',
     },
   }).composite(overlays);
 

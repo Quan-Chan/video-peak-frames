@@ -78,7 +78,7 @@ The input format is detected by ffmpeg from the file content; the extension is n
 
 - GIF and APNG follow the same slot rules as video: frames are assigned by their real timestamps, slots without a source frame produce empty frames, and slot positions are never compacted.
 - An APNG container has no total duration field, so the duration is derived from the frame table (pts + duration) and `source.durationSource` in `manifest.json` is recorded as `packets`.
-- Transparency of animated images is preserved in `png` / `webp` output (the canvas is RGBA and transparent areas of frames stay transparent in the image). `jpg` cannot store alpha, so transparent areas are composited onto a black background.
+- Transparency of animated images is preserved in `png` / `webp` output (the canvas is RGBA: transparent areas of frames stay transparent while cell gaps and margins stay white). `jpg` cannot store alpha, so transparent areas are composited onto a black background.
 - A static image with a single frame (PNG/JPG/single-frame GIF) is not a video or animation and is rejected.
 - Animated WebP needs ffmpeg support for `ANIM/ANMF`; when the installed build does not support it, the tool reports an error and the file should be converted to GIF/APNG first.
 - Animated images usually have a lower frame rate than the default 20 slots per second, so slots without a source frame become empty frames, exactly as for low-frame-rate video. In budget mode the total frame count comes from `--budget-fps`; when it exceeds what the source can provide the tool reports an error with the reachable upper bound.
