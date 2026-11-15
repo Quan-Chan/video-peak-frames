@@ -2,6 +2,7 @@ node_modules/
 vendor/
 输出/
 demo/
+用户提供的内容/
 frames/
 *.log
 *.mp4
