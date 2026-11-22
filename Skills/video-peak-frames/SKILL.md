@@ -229,17 +229,17 @@ m.sheets 是 getter，每访问一次就重新读一次磁盘上的 manifest.jso
     left = gap + (i % cols) * (cellW + gap)
     top  = gap + floor(i / cols) * (cellH + gap)
 
-仓库里的 scripts/demo-default-reconstruct.mjs 就是按这个公式拆图再编码成视频的，但它绑定了作者的输出目录结构，只能当参考。
+仓库里的 scripts/demo-default-reconstruct.mjs 就是按这个公式拆图再编码成视频的，但它绑定了维护者本机的输出目录结构，只能当参考。
 
 体积的粗略比例，同一段素材换成不同编码设置（jpg q90 为基准 1.00x）：jpg q50 约 0.43x、jpg q100 约 2.24x、webp q90 约 0.58x、png q90 约 1.85x、png q100 约 23x。png 的 quality 越大压缩越弱，所以调高它换来的只是体积暴涨；追求小体积用 webp。
 
 ## manifest.json
 
-顶层：tool、version、input、generatedAt、range{start,end}、fileNamePattern、params、source、summary、sheets。
+顶层：tool（固定常量 video-peak-frames）、version（取自 package.json）、input、generatedAt、range{start,end}、fileNamePattern、params、source、summary、sheets。
 
 运行期间目录里会出现 .manifest.json.tmp 与 .manifest-sheets.tmp：sheets 是逐张图流式追加进 spool 的，内存占用不随片长增长，结束时一次性 rename 替换成 manifest.json。中途被打断时临时文件会被清掉，已有的 manifest.json 不会被破坏。
 
-- params：本次实际生效的参数，含 metric: "local-peak"、sample: [320,180]。version 与 tool 分别取自 package.json 与固定常量。自适应多 mode: "adaptive"、minFps、maxFps、baseSlotSeconds、windowSeconds、adaptLow、adaptHigh；预算多 mode: "budget"、budgetFps、budgetFrames、windowSeconds、allocator、activityAttackSeconds、activityDecaySeconds、activityTrailingWeights。
+- params：本次实际生效的参数，含 metric: "local-peak"、sample: [320,180]。自适应多 mode: "adaptive"、minFps、maxFps、baseSlotSeconds、windowSeconds、adaptLow、adaptHigh；预算多 mode: "budget"、budgetFps、budgetFrames、windowSeconds、allocator、activityAttackSeconds、activityDecaySeconds、activityTrailingWeights。
 - source：width、height、duration（原片总长）、segmentDuration（本次区间）、rFrameRate、avgFrameRate、codec、formatName、frameCount、durationSource（stream / format / packets）、hasAlpha、decodedFrames、ptsFrameCount、ptsSource。
 - summary：slots（槽数或区段数）、sheets、filledSlots、emptySlots、emptyReasons{no-frame, beyond-duration}；自适应/预算额外 windows、avgFps。固定模式没有 avgFps，等效平均采样率用 filledSlots / (range.end - range.start) 自己算。
 - sheets[]：index、file、span[起,止]（4 位小数）、width、height、cells[]。
@@ -251,7 +251,7 @@ m.sheets 是 getter，每访问一次就重新读一次磁盘上的 manifest.jso
 读 manifest 时容易误判的四点：
 
 - source.animated 对视频容器恒为 true，只有动图输入时它才有意义。判断动图看 formatName 或 frameCount。
-- 空帧原因两种：no-frame 是这一段确实没有源帧，beyond-duration 是固定模式为补齐到 frames-per-sheet 倍数而多出的尾槽。图上都画成深色底 #14161C 加居中灰横杠，开时间码时角标写 EMPTY <时间码>。
+- 空帧原因两种：no-frame 是这一段确实没有源帧，beyond-duration 是槽起点已经越过本次区间终点的尾槽（固定模式补齐到 frames-per-sheet 倍数时最常见）。图上都画成深色底 #14161C 加居中灰横杠，开时间码时角标写 EMPTY <时间码>。
 - 首帧没有前驱，score 恒为 0；完全静止的槽同样全 0 分。默认 noise-floor 0 的判定是严格大于，所以这类槽会落到 mid-slot，不要误以为是 bug。同理，score 记的是槽内最高分，可能来自一帧没被选中的帧，拿它做二次筛选会错配。
 - 自适应/预算的 windowFps 可能超过 max-fps（区间尾部的不足 1 秒窗口只有一两帧）。
 
@@ -265,7 +265,7 @@ m.sheets 是 getter，每访问一次就重新读一次磁盘上的 manifest.jso
 - 预算模式下静止窗口的权重是 0，只能拿取下限。预算给得比"静止窗口下限 + 活动窗口上限"还多时，报的不是"超过可达上限"，而是"预算分配失败：整数取整后仍有余量"。把 --budget-fps 调低即可。
 - --start 超过片长时三种模式行为不一致：固定模式出 1 张全空图、自适应出 0 张图、预算报"截取区间为空，无法抽帧"。--end 超过片长则一律不报错，只是多出一批空帧（1 秒素材给 --end 3 会得到大量空帧，因为区间被当成 3 秒）。
 - 负数参数必须写成 --start=-1 这种等号形式。写成 --start -1 会被参数解析当成选项歧义，给出的报错里没有有用线索。
-- 单帧 PNG / GIF / APNG / WebP 会被拒绝（输入只有 1 帧，不是视频或动图）。但单帧 JPG 不会被拒：mjpeg 被当成 0.04 秒的视频处理，输出 1 张图加一串 beyond-duration 空帧。要自己判断静态图，看 source.codec 和帧数，别指望它报错。动画 WebP 需要 ffmpeg 支持 ANIM/ANMF，不支持时明确报错，先转 GIF/APNG。
+- 单帧 PNG / GIF / APNG / WebP 会被拒绝（输入只有 1 帧，不是视频或动图）。但单帧 JPG 不会被拒：mjpeg 被当成 0.04 秒的视频处理，输出 1 张图，里面 1 格有效、其余是 beyond-duration 空帧。要自己判断静态图，看 source.codec 和帧数，别指望它报错。动画 WebP 需要 ffmpeg 支持 ANIM/ANMF，不支持时明确报错，先转 GIF/APNG。
 - 动图帧率通常远低于 20，默认参数会大面积输出空帧；预算模式下 --budget-fps 超过源能提供的帧数会报错并给出可达上限。
 - 时间码字体是打包进来的 Roboto Mono，不读系统字体；中文路径与含空格路径实测可用。
 - 同输入同参数两次运行的图片 SHA256 一致，结果可复现，只有 manifest 的 generatedAt 会变。

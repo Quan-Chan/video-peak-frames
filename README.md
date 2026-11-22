@@ -161,6 +161,10 @@ In adaptive and budget modes the file name format is unchanged, but the time spa
 
 Entries of `sheets` are appended to disk image by image instead of being accumulated in memory, and the slot table is materialized per image. Memory use therefore does not grow with the length of the input.
 
+## Agent skill
+
+`Skills/video-peak-frames/SKILL.md` is a usage document for an AI assistant, written in the agent skill format. It covers getting the repository, installing the ffmpeg binaries, the three sampling modes, every option together with its effect on the output, output size estimation, the manifest structure, and common errors. Readers who use the tool by hand can keep to this file.
+
 ## Test
 
 ```bash
