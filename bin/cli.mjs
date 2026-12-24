@@ -76,6 +76,8 @@ const HELP = `视频抽帧工具 vpf
       --max-fps n           每秒抽帧上限，默认等于 --slots-per-second；同时决定基准网格密度
       --adapt-low <n>       活动度低于该值时用下限帧率，默认 1
       --adapt-high <n>      活动度高于该值时用上限帧率，默认 40
+      --adapt-auto          只填充未被显式指定的 --adapt-low / --adapt-high：
+                            按本片窗口活动度的 P10 / P90 自动定阈；两个都显式指定时静默失效
                             自适应模式下每格是一段连续区段（起止时间可变），
                             最后一张图可能不满；文件名格式不变
 
@@ -169,8 +171,9 @@ async function main() {
       'dense-pack': { type: 'boolean', default: false },
       'dense-cells': { type: 'string' },
       'dense-novelty': { type: 'string' },
-      'adapt-low': { type: 'string', default: String(ADAPTIVE_DEFAULTS.adaptLow) },
-      'adapt-high': { type: 'string', default: String(ADAPTIVE_DEFAULTS.adaptHigh) },
+      'adapt-low': { type: 'string' },
+      'adapt-high': { type: 'string' },
+      'adapt-auto': { type: 'boolean', default: false },
       'stamp-pos': { type: 'string', default: 'tl' },
       'stamp-dir': { type: 'string', default: 'h-lr' },
       'noise-floor': { type: 'string', default: '0' },
@@ -216,8 +219,9 @@ async function main() {
 
   let minFps = ADAPTIVE_DEFAULTS.minFps;
   let maxFps = slotsPerSecond;
-  let adaptLow = ADAPTIVE_DEFAULTS.adaptLow;
-  let adaptHigh = ADAPTIVE_DEFAULTS.adaptHigh;
+  let adaptLow = null;
+  let adaptHigh = null;
+  const adaptAuto = Boolean(values['adapt-auto']);
   let budgetFps = BUDGET_DEFAULTS.budgetFps;
   let decaySeconds = BUDGET_DEFAULTS.decaySeconds;
   if (adaptive) {
@@ -226,9 +230,17 @@ async function main() {
       ? slotsPerSecond
       : intOf(values['max-fps'], '--max-fps', 1, 240);
     if (minFps > maxFps) fail('--min-fps 不能大于 --max-fps');
-    adaptLow = floatOf(values['adapt-low'], '--adapt-low');
-    adaptHigh = floatOf(values['adapt-high'], '--adapt-high');
-    if (adaptHigh <= adaptLow) fail('--adapt-low 必须小于 --adapt-high');
+    if (adaptAuto) {
+      adaptLow = values['adapt-low'] == null ? null : floatOf(values['adapt-low'], '--adapt-low');
+      adaptHigh = values['adapt-high'] == null ? null : floatOf(values['adapt-high'], '--adapt-high');
+      if (adaptLow != null && adaptHigh != null && adaptHigh <= adaptLow) {
+        fail('--adapt-low 必须小于 --adapt-high');
+      }
+    } else {
+      adaptLow = floatOf(values['adapt-low'] ?? String(ADAPTIVE_DEFAULTS.adaptLow), '--adapt-low');
+      adaptHigh = floatOf(values['adapt-high'] ?? String(ADAPTIVE_DEFAULTS.adaptHigh), '--adapt-high');
+      if (adaptHigh <= adaptLow) fail('--adapt-low 必须小于 --adapt-high');
+    }
   } else if (budget) {
     minFps = intOf(values['min-fps'] ?? String(BUDGET_DEFAULTS.minFps), '--min-fps', 1, 240);
     maxFps = intOf(values['max-fps'] ?? String(BUDGET_DEFAULTS.maxFps), '--max-fps', 1, 240);
@@ -250,7 +262,7 @@ async function main() {
     quality: intOf(values.quality, '--quality', 1, 100),
     gap: intOf(values.gap, '--gap', 0, 64),
     slotsPerSecond,
-    adaptive, budget, budgetFps, minFps, maxFps, decaySeconds, adaptLow, adaptHigh,
+    adaptive, budget, budgetFps, minFps, maxFps, decaySeconds, adaptAuto, adaptLow, adaptHigh,
     stampPos: mapEnum(values['stamp-pos'], POS_ALIAS, '--stamp-pos'),
     stampDir: mapEnum(values['stamp-dir'], DIR_ALIAS, '--stamp-dir'),
     noiseFloor: floatOf(values['noise-floor'], '--noise-floor'),

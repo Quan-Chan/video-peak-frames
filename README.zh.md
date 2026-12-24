@@ -129,6 +129,7 @@ node bin/cli.mjs input.mp4 -o out --budget --budget-fps 10 --max-fps 30
 | `--budget-decay` | `3.5` | 预算模式活动度衰减时间常数，秒，范围 0.1-60；越大掉帧越慢 |
 | `--adapt-low` | `1` | 活动度不高于该值时使用下限帧率 |
 | `--adapt-high` | `40` | 活动度不低于该值时使用上限帧率 |
+| `--adapt-auto` | 关 | 只填充未显式指定的 `--adapt-low` / `--adapt-high`：按本片窗口活动度 P10 / P90 自动定阈；两个都显式指定时静默失效；跨度不足时退回 `1 / 40` |
 | `--format` | `jpg` | `jpg` / `png` / `webp`；`jpeg` 等价于 `jpg`。png 与 webp 保留动图透明通道，jpg 按黑色合成透明区域 |
 | `--quality` | `90` | 图片质量，1-100。png 为无损格式，此值映射为压缩级别 |
 | `--layout` | `2x2` | 排版，列 x 行 |

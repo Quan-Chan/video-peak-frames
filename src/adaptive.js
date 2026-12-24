@@ -127,6 +127,91 @@ function validateAdaptiveOptions({ minFps, maxFps, adaptLow, adaptHigh, cellWidt
   return windowSlots;
 }
 
+/** 自动校准阈值的保守守卫：活动度跨度不足该值视为「没有可自适应的差异」，退回默认 1/40。 */
+export const AUTO_MIN_SPAN = 1;
+
+/**
+ * 从本片窗口活动度计算自动阈值：取 P10 / P90 作为上下限。
+ * 样本不足或跨度小于 AUTO_MIN_SPAN 时返回 null（调用方退回现有默认 1 / 40）。
+ */
+export function autoAdaptThresholds(activities, { minSpan = AUTO_MIN_SPAN } = {}) {
+  if (!Array.isArray(activities) || activities.length < 2) return null;
+  const sorted = [...activities].sort((a, b) => a - b);
+  const percentile = (p) => {
+    const i = (sorted.length - 1) * p;
+    const a = Math.floor(i);
+    const b = Math.ceil(i);
+    return sorted[a] + (sorted[b] - sorted[a]) * (i - a);
+  };
+  const low = percentile(0.10);
+  const high = percentile(0.90);
+  if (!(Number.isFinite(low) && Number.isFinite(high)) || !(high - low >= minSpan)) return null;
+  return { low, high };
+}
+
+/** 预扫一遍，按自适应同款口径统计有候选帧的窗口活动度列表。 */
+async function scanWindowActivities({
+  input, cellWidth, cellHeight, startSec, endSec, hasAlpha, preserveAlpha,
+  maxFps, windowSlotsPerWindow, totalBaseSlots, totalWindows, sourceFps, blockPx,
+  slotToleranceSeconds, signal,
+}) {
+  const slotBest = new Float64Array(totalBaseSlots).fill(-1);
+  const slotCount = new Uint32Array(totalBaseSlots);
+  const sampler = getGraySampler(cellWidth, cellHeight, preserveAlpha ? 4 : 3);
+  const scratch = createScoreScratch(blockPx);
+  const grayBuffers = [new Uint8Array(SAMPLE_W * SAMPLE_H), new Uint8Array(SAMPLE_W * SAMPLE_H)];
+  let grayIndex = 0;
+  let previousGray = null;
+  let ptsBase = null;
+  let currentSlot = -1;
+  let bestInSlot = 0;
+
+  const closeSlot = () => {
+    if (currentSlot >= 0 && currentSlot < totalBaseSlots && slotCount[currentSlot] > 0) {
+      slotBest[currentSlot] = bestInSlot;
+    }
+  };
+
+  for await (const frame of decodeFrames({
+    input, cellWidth, cellHeight, start: startSec, end: endSec, hasAlpha, preserveAlpha, signal,
+  })) {
+    if (frame.pts != null && ptsBase === null) ptsBase = frame.pts;
+    const pts = frame.pts == null
+      ? (sourceFps > 0 ? frame.index / sourceFps : frame.index / maxFps)
+      : frame.pts - ptsBase;
+    const slotIndex = slotIndexOf(pts, maxFps, slotToleranceSeconds);
+    if (slotIndex !== currentSlot) {
+      closeSlot();
+      currentSlot = slotIndex;
+      bestInSlot = 0;
+    }
+    if (slotIndex < 0 || slotIndex >= totalBaseSlots) {
+      releaseFrameBuffer(frame.buffer);
+      continue;
+    }
+    const gray = grayBuffers[grayIndex];
+    sampler(frame.buffer, gray);
+    const { score } = changeScore(gray, previousGray, blockPx, scratch);
+    previousGray = gray;
+    grayIndex ^= 1;
+    if (score > bestInSlot) bestInSlot = score;
+    slotCount[slotIndex]++;
+    releaseFrameBuffer(frame.buffer);
+  }
+  closeSlot();
+
+  const activities = [];
+  for (let w = 0; w < totalWindows; w++) {
+    let sum = 0;
+    let n = 0;
+    for (let s = w * windowSlotsPerWindow; s < Math.min(totalBaseSlots, (w + 1) * windowSlotsPerWindow); s++) {
+      if (slotCount[s] > 0) { sum += slotBest[s]; n++; }
+    }
+    if (n > 0) activities.push(sum / n);
+  }
+  return activities;
+}
+
 export async function runAdaptive(options) {
   const {
     input, outDir,
@@ -136,18 +221,20 @@ export async function runAdaptive(options) {
     slotsPerSecond = 20,
     minFps = ADAPTIVE_DEFAULTS.minFps,
     maxFps = null,
-    adaptLow = ADAPTIVE_DEFAULTS.adaptLow,
-    adaptHigh = ADAPTIVE_DEFAULTS.adaptHigh,
+    adaptAuto = false,
     noiseFloor = 0, blockPx = BLOCK_PX,
     dryRun = false, quiet = false,
   } = options;
+  let adaptLow = options.adaptLow ?? null;
+  let adaptHigh = options.adaptHigh ?? null;
 
   const { ext, layoutCells, perSheet, startSec, endSec } = resolveCommonOptions(options);
   const upperFps = Math.round(maxFps ?? slotsPerSecond);
   let windowSlotsPerWindow;
   try {
     windowSlotsPerWindow = validateAdaptiveOptions({
-      minFps, maxFps: upperFps, adaptLow, adaptHigh, cellWidth, cellHeight,
+      minFps, maxFps: upperFps,
+      adaptLow: 0, adaptHigh: 1, cellWidth, cellHeight,
     });
   } catch (error) {
     throw withCode(error, ERROR_CODES.OPTION);
@@ -163,6 +250,32 @@ export async function runAdaptive(options) {
   const totalBaseSlots = Math.max(1, Math.ceil(segmentDuration / slotSec - 1e-9));
   const totalWindows = Math.max(1, Math.ceil(totalBaseSlots / windowSlotsPerWindow));
   const sourceFps = info.avgFrameRate > 0 ? info.avgFrameRate : info.rFrameRate;
+
+  // --adapt-auto 只填充未被显式指定的阈值；两个都显式指定时静默失效。
+  const autoFilled = [];
+  if (adaptAuto && (adaptLow == null || adaptHigh == null)) {
+    const activities = await scanWindowActivities({
+      input, cellWidth, cellHeight, startSec, endSec,
+      hasAlpha: info.hasAlpha, preserveAlpha,
+      maxFps: upperFps, windowSlotsPerWindow, totalBaseSlots, totalWindows,
+      sourceFps, blockPx, slotToleranceSeconds: info.slotToleranceSeconds,
+      signal: options.signal,
+    });
+    const auto = autoAdaptThresholds(activities);
+    if (auto) {
+      if (adaptLow == null) { adaptLow = auto.low; autoFilled.push('low'); }
+      if (adaptHigh == null) { adaptHigh = auto.high; autoFilled.push('high'); }
+    }
+  }
+  if (adaptLow == null) adaptLow = ADAPTIVE_DEFAULTS.adaptLow;
+  if (adaptHigh == null) adaptHigh = ADAPTIVE_DEFAULTS.adaptHigh;
+  try {
+    validateAdaptiveOptions({
+      minFps, maxFps: upperFps, adaptLow, adaptHigh, cellWidth, cellHeight,
+    });
+  } catch (error) {
+    throw withCode(error, ERROR_CODES.OPTION);
+  }
 
   await mkdir(outDir, { recursive: true });
   const manifest = new ManifestSpool({ outDir });
@@ -365,6 +478,7 @@ export async function runAdaptive(options) {
         slotSeconds: slotSec,
         baseSlotSeconds: slotSec,
         windowSeconds: 1, adaptLow, adaptHigh,
+        ...(adaptAuto ? { adaptAuto: true, adaptAutoFilled: autoFilled } : {}),
         adaptMetric: 'window-mean-local-peak',
         layout, layoutCells, cell: [cellWidth, cellHeight], gap,
         format: ext, quality, preserveAlpha,

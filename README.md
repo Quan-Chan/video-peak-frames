@@ -129,6 +129,7 @@ node bin/cli.mjs input.mp4 -o out --budget --budget-fps 10 --max-fps 30
 | `--budget-decay` | `3.5` | Activity decay time constant in seconds for budget mode, 0.1-60; larger falls back more slowly |
 | `--adapt-low` | `1` | Activity at or below this value uses the lower rate |
 | `--adapt-high` | `40` | Activity at or above this value uses the upper rate |
+| `--adapt-auto` | off | Fill only the unspecified `--adapt-low` / `--adapt-high` from this clip's window activity P10 / P90; silently no-op when both are given; falls back to `1 / 40` when the spread is too small |
 | `--format` | `jpg` | `jpg` / `png` / `webp`; `jpeg` is an alias of `jpg`. `png` and `webp` preserve transparency of animated images; `jpg` composites it onto black |
 | `--quality` | `90` | Image quality, 1-100. png is lossless; the value maps to the compression level |
 | `--layout` | `2x2` | Layout as columns x rows |

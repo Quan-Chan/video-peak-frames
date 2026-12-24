@@ -124,6 +124,7 @@ m.sheets 是 getter，每访问一次就重新读一次磁盘上的 manifest.jso
 | --max-fps | 自适应 = slots-per-second，预算 30 | 1-240 | 每秒帧数上限，同时是基准槽密度（候选帧的最小时间粒度） |
 | --adapt-low | 1 | ≥0 | 活动度不超过它就给 min-fps |
 | --adapt-high | 40 | > adapt-low | 活动度不低于它就给 max-fps |
+| --adapt-auto | 关 | 开关 | 只填充未显式指定的 --adapt-low / --adapt-high：按本片有候选窗口活动度的 P10 / P90 定阈；两个都显式指定时静默失效；跨度不足 1 时退回 1 / 40。manifest.params 记 adaptAuto 与 adaptAutoFilled（low/high 数组） |
 | --budget-fps | 15 | 1-240，且 min ≤ budget ≤ max | 总帧数 = max(1, round(budget-fps × 区间秒数)) |
 | --budget-decay | 3.5 | 0.1-60 秒 | 活动度下降的时间常数，越大掉帧越慢。不改总帧数，只改分布 |
 | --noise-floor | 0 | ≥0，无上限 | 槽内最高分不超过它时改选槽内候选序号为偶数的最后一帧（约中段，不是几何中心）。不影响帧数，只影响选哪帧 |
