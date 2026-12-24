@@ -1,6 +1,7 @@
 import sharp from 'sharp';
 import { formatTimecode } from './score.js';
 import { textToPathData, measureText } from './text-path.js';
+import { subRect } from './plan.js';
 
 const EMPTY_BG = '#14161C';
 const UNUSED_BG = '#2A2E38';
@@ -150,10 +151,38 @@ function gapStripsSvg(width, height, cols, rows, cellWidth, cellHeight, gap) {
  * 返回 sharp 的 overlay 描述，由 composeSheet 一次合到整张画布上，
  * 避免「每格编码成 PNG 再解码回画布」的往返开销。
  */
-function cellOverlays(cell, cellWidth, cellHeight, stamp, left, top) {
+function cellOverlays(cell, cellWidth, cellHeight, stamp, left, top, gap = 4) {
   const unused = cell.unused === true;
   const empty = !unused && cell.empty === true;
   const overlays = [];
+
+  if (!unused && cell.kind === 'quad' && Array.isArray(cell.subCells)) {
+    for (let s = 0; s < 4; s++) {
+      const sub = cell.subCells[s];
+      const [dx, dy, sw, sh] = subRect(s, [0, 0, cellWidth, cellHeight], gap);
+      const x = left + dx;
+      const y = top + dy;
+      if (sub && sub.buffer && !sub.unused) {
+        overlays.push({
+          input: sub.buffer,
+          raw: { width: sw, height: sh, channels: sub.channels ?? 3 },
+          left: x,
+          top: y,
+        });
+      } else {
+        overlays.push({
+          input: { create: { width: sw, height: sh, channels: 3, background: UNUSED_BG } },
+          left: x,
+          top: y,
+        });
+      }
+      if (stamp && sub && !sub.unused) {
+        const label = formatTimecode(sub.stampTime ?? sub.pts ?? sub.start);
+        overlays.push({ input: stampSvg(sw, sh, label, stamp), left: x, top: y });
+      }
+    }
+    return overlays;
+  }
 
   if (cell.buffer && !unused) {
     // 输出 alpha 时画布本身是透明 RGBA，默认的 over 会把源帧的 alpha 原样写出，
@@ -222,7 +251,7 @@ export async function composeSheet({
     const cell = cells[i] ?? { unused: true, empty: true, start: null };
     const left = gap + (i % cols) * (cellWidth + gap);
     const top = gap + Math.floor(i / cols) * (cellHeight + gap);
-    overlays.push(...cellOverlays(cell, cellWidth, cellHeight, stamp, left, top));
+    overlays.push(...cellOverlays(cell, cellWidth, cellHeight, stamp, left, top, gap));
   }
 
   const image = sharp({

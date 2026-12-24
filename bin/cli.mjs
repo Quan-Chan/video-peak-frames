@@ -6,6 +6,7 @@ import { ensureBinaries } from '../src/probe.js';
 import { parseLayout, capacityError } from '../src/compose.js';
 import { ADAPTIVE_DEFAULTS } from '../src/adaptive.js';
 import { BUDGET_DEFAULTS } from '../src/budget.js';
+import { DENSE_DEFAULTS } from '../src/dense.js';
 
 const HELP = `视频抽帧工具 vpf
 
@@ -45,7 +46,13 @@ const HELP = `视频抽帧工具 vpf
       --cell <WxH>          单格尺寸，默认 480x270
       --gap <px>            格子间距，默认 4
 
-三、其他
+三、格内密集打包（可选，默认关闭）
+      --dense-pack          在一格的面积预算内多塞几张互不相似的帧（一格最多 2x2=4 帧），
+                            只细分变化密集的格；图片数、文件名与时间轴覆盖不变
+      --dense-cells n       每张图最多细分几格，默认 1；例如 3x3 排版设为 9 即 36 帧一图
+      --dense-novelty n     子帧相对新鲜度门槛，默认 0.35；越小越容易塞满四格
+
+四、其他
       --noise-floor <n>     变化量地板（0-255），默认 0，即始终取槽内变化最大的一帧；
                             调高后，整槽变化都低于该值时改取槽中附近一帧
       --block-size <px>     局部变化检测的分块边长（320x180 采样像素），默认 16。
@@ -61,7 +68,7 @@ const HELP = `视频抽帧工具 vpf
   只有一帧的静态图片会被拒绝。
   动画 WebP 需要 ffmpeg 支持 ANIM/ANMF，当前构建不支持时会明确报错。
 
-四、自适应采样（可选）
+五、自适应采样（可选）
       --adaptive            按画面变化量分配帧率：变化多的片段多抽，变化少的少抽。
                             开启后以 --max-fps 为基准网格，按固定 1 秒窗口统计活动度
       --min-fps n           每秒抽帧下限，默认 2
@@ -71,7 +78,7 @@ const HELP = `视频抽帧工具 vpf
                             自适应模式下每格是一段连续区段（起止时间可变），
                             最后一张图可能不满；文件名格式不变
 
-五、预算采样（可选）
+六、预算采样（可选）
       --budget              固定平均帧率预算：总帧数 = 预算 × 区间时长，
                             在每窗口帧数上下限内按变化平滑分配，把预算留给变化大的片段；
                             分配前对活动度做时间平滑（上升快、下降慢），窗口内帧均匀铺开
@@ -158,6 +165,9 @@ async function main() {
       'min-fps': { type: 'string' },
       'max-fps': { type: 'string' },
       'budget-decay': { type: 'string', default: String(BUDGET_DEFAULTS.decaySeconds) },
+      'dense-pack': { type: 'boolean', default: false },
+      'dense-cells': { type: 'string' },
+      'dense-novelty': { type: 'string' },
       'adapt-low': { type: 'string', default: String(ADAPTIVE_DEFAULTS.adaptLow) },
       'adapt-high': { type: 'string', default: String(ADAPTIVE_DEFAULTS.adaptHigh) },
       'stamp-pos': { type: 'string', default: 'tl' },
@@ -250,6 +260,17 @@ async function main() {
   };
   if (options.end != null && options.end <= options.start) {
     fail('--end 必须大于 --start');
+  }
+  options.densePack = Boolean(values['dense-pack']);
+  if (options.densePack) {
+    options.denseCellsPerSheet = intOf(
+      values['dense-cells'] ?? String(DENSE_DEFAULTS.cellsPerSheet),
+      '--dense-cells', 1, layoutInfo.cells
+    );
+    options.denseNoveltyRatio = Number(values['dense-novelty'] ?? String(DENSE_DEFAULTS.noveltyRatio));
+    if (!Number.isFinite(options.denseNoveltyRatio) || options.denseNoveltyRatio <= 0 || options.denseNoveltyRatio > 1) {
+      fail('--dense-novelty 应为 0-1 之间的数字，收到：' + values['dense-novelty']);
+    }
   }
 
   const manifest = await run(options);

@@ -8,7 +8,8 @@ Video frame extraction tool. It splits a video into fixed-length time slots, pic
 - Frames are assigned to slots by their real timestamps. A slot without a source frame produces an empty frame, which occupies one cell and leaves the position of other frames unchanged.
 - Change is measured as a local peak, so local change and global change count equally.
 - Adaptive sampling: busy segments get more frames and quiet segments get fewer, with a frame rate clamped between a lower and an upper bound; segments tile the timeline.
-- Fixed-budget sampling: given an average frame rate budget, a full scan is followed by a smooth allocation by change, so the total frame count is fixed and the image count is determined.
+- Fixed-budget sampling: given an average frame rate budget, a full scan is followed by a smooth allocation by change, so the total frame count is fixed and the image count is determined
+- Intra-cell dense packing (optional): subdivide busy cells so one cell holds up to 4 mutually dissimilar frames, without changing the image count or layout.
 - Time range, slots per second, image format and quality, layout, and frames per image are configurable.
 - A timecode can be composited into the images, with selectable position and text direction.
 - File names carry the video name, time range, image quality, and layout.
@@ -60,6 +61,10 @@ After allocation every window is split into equal-length sub-segments, one per f
 Selected slots are sorted by time and consecutive frames form the segments: the first segment starts at the range start and the last one ends at the range end. Every segment occupies one cell and may have a different duration; the last sheet may be partially filled.
 
 A second decode pass fetches the selected frame indices recorded by the first pass and composes the sheets, so budget mode decodes twice; `--dry-run` runs only the first pass and writes `manifest.json`.
+
+### Intra-cell dense packing
+
+With `--dense-pack`, a streaming second pass over each sheet decodes its time span and scores each cell's candidates against the peak frame using the same block-peak metric. Cells are ranked by that dispersion and a fixed quota (`--dense-cells`) is given to the most prominent ones. A chosen cell becomes a 2x2 sub-grid: starting from the peak frame, frames are added one by one while their minimum pairwise difference to already chosen sub-frames is at least `max(2, --dense-novelty × the cell's maximum pairwise difference)`, up to 4 frames, ordered by time. Unused sub-cells are filled with dark gray `unused`, never `EMPTY`. Cells with fewer than 2 candidates are not subdivided; image count, file names, and timeline coverage are unchanged. Each cell in `manifest.json` gains `kind` and `subCells`; `summary.frames` counts actual frames.
 
 ### Composition
 
@@ -136,6 +141,9 @@ node bin/cli.mjs input.mp4 -o out --budget --budget-fps 10 --max-fps 30
 | `--stamp-dir` | `h-lr` | Text direction: `h-lr` `h-rl` `v-tb` `v-bt` |
 | `--noise-floor` | `0` | Change floor, 0-255 |
 | `--block-size` | `16` | Block side for local change detection, in sample pixels |
+| `--dense-pack` | off | Pack up to 4 dissimilar frames into a busy cell (2x2), keeping the image count and file names unchanged |
+| `--dense-cells` | `1` | Maximum number of cells to subdivide per sheet, up to the layout cell count |
+| `--dense-novelty` | `0.35` | Relative novelty threshold for sub-frames (0-1); lower fills all four sub-cells more easily |
 | `--dry-run` |  | Write the complete result archive `manifest.json` without generating images |
 | `--quiet` |  | Suppress progress output |
 

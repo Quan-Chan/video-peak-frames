@@ -125,6 +125,9 @@ m.sheets 是 getter，每访问一次就重新读一次磁盘上的 manifest.jso
 | --budget-decay | 3.5 | 0.1-60 秒 | 活动度下降的时间常数，越大掉帧越慢。不改总帧数，只改分布 |
 | --noise-floor | 0 | ≥0，无上限 | 槽内最高分不超过它时改选槽内候选序号为偶数的最后一帧（约中段，不是几何中心）。不影响帧数，只影响选哪帧 |
 | --block-size | 16 | 2-64 | 分块边长（在 320x180 上算）。默认 16 即 20x12 块；越小越灵敏也越吃噪点 |
+| --dense-pack | 关 | 开关 | 在每张图内挑最值得细分的格（按候选与峰值帧的最大块均差排序，名额固定），把一格改成 2x2 子格，最多 4 帧互不相似的帧；图片数、文件名、时间轴不变；默认关闭 |
+| --dense-cells | 1 | 1 到排版格子数 | 每张图最多细分几格；3x3 设为 9 时一张图最多 36 帧 |
+| --dense-novelty | 0.35 | 0-1 | 子帧相对新鲜度门槛；越小越容易塞满四格 |
 
 ### 画布与编码
 
@@ -243,8 +246,9 @@ m.sheets 是 getter，每访问一次就重新读一次磁盘上的 manifest.jso
 - source：width、height、duration（原片总长）、segmentDuration（本次区间）、rFrameRate、avgFrameRate、codec、formatName、frameCount、durationSource（stream / format / packets）、hasAlpha、decodedFrames、ptsFrameCount、ptsSource。
 - summary：slots（槽数或区段数）、sheets、filledSlots、emptySlots、emptyReasons{no-frame, beyond-duration}；自适应/预算额外 windows、avgFps。固定模式没有 avgFps，等效平均采样率用 filledSlots / (range.end - range.start) 自己算。
 - sheets[]：index、file、span[起,止]（4 位小数）、width、height、cells[]。
-- cells[]：slot、rect（在画布上的 [left, top, width, height]）、kind（当前均为 single）、start、end、duration、empty、reason、pts（选中帧在原片时间轴上的秒）、frameIndex（该帧在本次区间内的解码序号，不是全片帧号）、score、globalMAD、candidates（本槽候选帧数）、pickedBy。
+- cells[]：slot、rect（在画布上的 [left, top, width, height]）、kind（single 或 quad）、start、end、duration、empty、reason、pts（选中帧在原片时间轴上的秒）、frameIndex（该帧在本次区间内的解码序号，不是全片帧号）、score、globalMAD、candidates（本槽候选帧数）、pickedBy。
   - 自适应与预算在末尾多 window（所属 1 秒窗口序号）与 windowFps（该窗口实际帧率）。
+  - kind=quad 时多 subCells[4]，每项有 rect、start、end、pts、score、candidates；未用子格标 unused:true 且 pts 为 null（不是 empty，empty 只表示没有源帧）。summary.frames 记实际帧数，summary.packedCells 记四格化的格数，params 记 densePack / denseCellsPerSheet / denseNoveltyRatio，output.maxSubFrames 为 4。
   - pickedBy 取 peak 或 mid-slot，空帧为 null。
   - score 语义有差别：固定/自适应记的是"槽内最高分"，即使实际选的是 mid-slot 那一帧；预算记的是"实际被选中帧"的分。
 

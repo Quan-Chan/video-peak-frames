@@ -10,6 +10,7 @@ import { sanitizeVideoName, buildFileName } from './naming.js';
 import { resolveCommonOptions, outputSupportsAlpha } from './prepare.js';
 import { ManifestSpool, readSheets } from './manifest.js';
 import { PLAN_SCHEMA_VERSION, outputDescriptor, cellRect } from './plan.js';
+import { applyDensePack, DENSE_DEFAULTS } from './dense.js';
 import { runAdaptive } from './adaptive.js';
 import { runBudget } from './budget.js';
 
@@ -200,9 +201,40 @@ class SheetWriter {
 }
 
 export async function run(options) {
-  if (options.budget) return runBudget(options);
-  if (options.adaptive) return runAdaptive(options);
+  const base = options.budget
+    ? await runBudget(options)
+    : options.adaptive
+      ? await runAdaptive(options)
+      : await runFixed(options);
+  if (!options.densePack) return base;
 
+  const manifestPath = path.join(options.outDir, 'manifest.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  await applyDensePack({
+    input: base.input,
+    manifestPath,
+    manifest,
+    options: {
+      ...options,
+      startSec: base.range.start,
+      hasAlpha: manifest.source.hasAlpha,
+      preserveAlpha: manifest.params.preserveAlpha,
+      outputAlpha: manifest.params.preserveAlpha,
+      cellsPerSheet: options.denseCellsPerSheet ?? DENSE_DEFAULTS.cellsPerSheet,
+      noveltyRatio: options.denseNoveltyRatio ?? DENSE_DEFAULTS.noveltyRatio,
+      absoluteFloor: DENSE_DEFAULTS.absoluteFloor,
+      maxCandidates: DENSE_DEFAULTS.maxCandidates,
+    },
+  });
+  return {
+    ...base,
+    params: manifest.params,
+    output: manifest.output,
+    summary: manifest.summary,
+  };
+}
+
+async function runFixed(options) {
   const {
     input, outDir,
     cellWidth, cellHeight, layout, format, quality,
@@ -233,6 +265,7 @@ export async function run(options) {
   const manifestPath = manifest.manifestPath;
   const outputDesc = outputDescriptor({
     layout, cellWidth, cellHeight, gap, perSheet,
+    maxSubFrames: options.densePack ? 4 : 1,
   });
 
   const graySampler = getGraySampler(cellWidth, cellHeight, frameChannels);

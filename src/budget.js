@@ -555,6 +555,7 @@ export async function runBudget(options) {
   const manifestPath = manifest.manifestPath;
   const outputDesc = outputDescriptor({
     layout, cellWidth, cellHeight, gap, perSheet,
+    maxSubFrames: options.densePack ? 4 : 1,
   });
 
   const writer = new SegmentSheetWriter({

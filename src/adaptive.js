@@ -190,6 +190,7 @@ export async function runAdaptive(options) {
 
   const outputDesc = outputDescriptor({
     layout, cellWidth, cellHeight, gap, perSheet,
+    maxSubFrames: options.densePack ? 4 : 1,
   });
 
   let writer = null;
