@@ -10,6 +10,7 @@ import { sanitizeVideoName } from './naming.js';
 import { resolveCommonOptions, outputSupportsAlpha } from './prepare.js';
 import { ManifestSpool, readSheets } from './manifest.js';
 import { SegmentSheetWriter } from './segment-writer.js';
+import { PLAN_SCHEMA_VERSION, outputDescriptor } from './plan.js';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
@@ -533,6 +534,12 @@ export async function runBudget(options) {
   }
 
   const { counts } = allocateBudget({ windows, totalFrames, minFps, maxFps });
+  let clampedMinWindows = 0;
+  let clampedMaxWindows = 0;
+  for (let i = 0; i < windows.length; i++) {
+    if (counts[i] <= Math.floor(minFps * windows[i].duration + 1e-9)) clampedMinWindows++;
+    if (counts[i] >= Math.floor(maxFps * windows[i].duration + 1e-9)) clampedMaxWindows++;
+  }
   const segments = planSegments({ records, windows, counts, segmentDuration });
   const plannedSheets = Math.ceil(segments.length / perSheet);
 
@@ -546,9 +553,12 @@ export async function runBudget(options) {
   await mkdir(outDir, { recursive: true });
   const manifest = new ManifestSpool({ outDir });
   const manifestPath = manifest.manifestPath;
+  const outputDesc = outputDescriptor({
+    layout, cellWidth, cellHeight, gap, perSheet,
+  });
 
   const writer = new SegmentSheetWriter({
-    perSheet,
+    perSheet, output: outputDesc,
     startSec, videoName: sanitizeVideoName(input),
     quality, layout, ext,
     cellWidth, cellHeight, format: ext,
@@ -571,6 +581,9 @@ export async function runBudget(options) {
     const meta = {
       tool: 'video-peak-frames',
       version: pkg.version,
+      schemaVersion: PLAN_SCHEMA_VERSION,
+      imagesWritten: !dryRun,
+      output: outputDesc,
       input: path.resolve(input),
       generatedAt: new Date().toISOString(),
       range: { start: startSec, end: endSec ?? startSec + segmentDuration },
@@ -591,10 +604,11 @@ export async function runBudget(options) {
         activityAttackSeconds: ACTIVITY_ATTACK_SECONDS,
         activityDecaySeconds: decaySeconds,
         activityTrailingWeights: ACTIVITY_TRAILING_WEIGHTS,
-        layout, layoutCells, cell: [cellWidth, cellHeight],
+        layout, layoutCells, cell: [cellWidth, cellHeight], gap,
         format: ext, quality, preserveAlpha,
         annotate, stampPos, stampDir,
         metric: 'local-peak', blockPx, sample: [SAMPLE_W, SAMPLE_H], noiseFloor,
+        boundaryEpsilonSeconds: PTS_BOUNDARY_EPSILON,
       },
       source: {
         width: info.width, height: info.height,
@@ -614,8 +628,13 @@ export async function runBudget(options) {
       },
       summary: {
         slots: segments.length,
+        cells: segments.length,
+        frames: writer.filledSlots,
+        packedCells: 0,
         sheets: writer.sheets,
         windows: windows.length,
+        clampedMinWindows,
+        clampedMaxWindows,
         avgFps: segmentDuration > 0 ? Number((segments.length / segmentDuration).toFixed(3)) : 0,
         filledSlots: writer.filledSlots,
         emptySlots: writer.emptySlots,
@@ -631,6 +650,9 @@ export async function runBudget(options) {
     return {
       tool: meta.tool,
       version: meta.version,
+      schemaVersion: meta.schemaVersion,
+      imagesWritten: meta.imagesWritten,
+      output: meta.output,
       input: meta.input,
       generatedAt: meta.generatedAt,
       range: meta.range,

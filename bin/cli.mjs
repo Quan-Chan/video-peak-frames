@@ -50,7 +50,7 @@ const HELP = `视频抽帧工具 vpf
                             调高后，整槽变化都低于该值时改取槽中附近一帧
       --block-size <px>     局部变化检测的分块边长（320x180 采样像素），默认 16。
                             越小越灵敏（也更易受噪点影响），越大越接近全局平均
-      --dry-run             只分析并写 manifest.json，不生成图片
+      --dry-run             只分析并输出完整结果存档（manifest.json），不生成图片
       --quiet               不打印进度
   -h, --help                显示帮助
 

@@ -9,6 +9,7 @@ import { composeSheet } from './compose.js';
 import { sanitizeVideoName, buildFileName } from './naming.js';
 import { resolveCommonOptions, outputSupportsAlpha } from './prepare.js';
 import { ManifestSpool, readSheets } from './manifest.js';
+import { PLAN_SCHEMA_VERSION, outputDescriptor, cellRect } from './plan.js';
 import { runAdaptive } from './adaptive.js';
 import { runBudget } from './budget.js';
 
@@ -29,6 +30,7 @@ const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url),
 class SheetWriter {
   constructor(options) {
     this.plan = options.plan;
+    this.output = options.output;
     this.results = options.results;
     this.perSheet = options.perSheet;
     this.totalSheets = options.totalSheets;
@@ -131,7 +133,7 @@ class SheetWriter {
     this.queue.push({
       index: sheetIndex + 1,
       name: file,
-      file: this.dryRun ? null : file,
+      file,
       span: [absStart, absEnd],
       from: sheetIndex * this.perSheet,
       to: (sheetIndex + 1) * this.perSheet,
@@ -145,20 +147,22 @@ class SheetWriter {
   /** 结算最早入队的一张图：写 manifest 片段、累计摘要、释放帧缓冲。 */
   async shift() {
     const job = this.queue.shift();
-    const size = await job.done;
+    await job.done;
 
     const entry = {
       index: job.index,
       file: job.file,
       span: [Number(job.span[0].toFixed(4)), Number(job.span[1].toFixed(4))],
+      width: this.output.canvas[0],
+      height: this.output.canvas[1],
     };
-    if (size) {
-      entry.width = size.width;
-      entry.height = size.height;
-    }
-    entry.cells = job.composed.map((cell) => ({
+    entry.cells = job.composed.map((cell, position) => ({
       slot: cell.slot,
+      rect: cellRect(position, this.output),
+      kind: 'single',
       start: Number((this.startSec + cell.start).toFixed(4)),
+      end: Number((this.startSec + cell.end).toFixed(4)),
+      duration: Number((cell.end - cell.start).toFixed(4)),
       empty: cell.empty,
       reason: cell.empty ? cell.reason : null,
       pts: cell.empty ? null : Number((this.startSec + cell.pts).toFixed(6)),
@@ -227,6 +231,9 @@ export async function run(options) {
   await mkdir(outDir, { recursive: true });
   const manifest = new ManifestSpool({ outDir });
   const manifestPath = manifest.manifestPath;
+  const outputDesc = outputDescriptor({
+    layout, cellWidth, cellHeight, gap, perSheet,
+  });
 
   const graySampler = getGraySampler(cellWidth, cellHeight, frameChannels);
   const scoreScratch = createScoreScratch(blockPx);
@@ -246,7 +253,7 @@ export async function run(options) {
 
   try {
     const writer = new SheetWriter({
-      plan, results, perSheet, totalSheets: plan.sheets,
+      plan, output: outputDesc, results, perSheet, totalSheets: plan.sheets,
       startSec, videoName: sanitizeVideoName(input),
       quality, layout, ext,
       cellWidth, cellHeight, format: ext,
@@ -331,6 +338,9 @@ export async function run(options) {
     const meta = {
       tool: 'video-peak-frames',
       version: pkg.version,
+      schemaVersion: PLAN_SCHEMA_VERSION,
+      imagesWritten: !dryRun,
+      output: outputDesc,
       input: path.resolve(input),
       generatedAt: new Date().toISOString(),
       range: { start: startSec, end: endSec ?? startSec + segmentDuration },
@@ -338,10 +348,11 @@ export async function run(options) {
       params: {
         slotsPerSecond, framesPerSheet: perSheet,
         slotSeconds: plan.slotSec,
-        layout, layoutCells, cell: [cellWidth, cellHeight],
+        layout, layoutCells, cell: [cellWidth, cellHeight], gap,
         format: ext, quality, preserveAlpha,
         annotate, stampPos, stampDir,
         metric: 'local-peak', blockPx, sample: [SAMPLE_W, SAMPLE_H], noiseFloor,
+        boundaryEpsilonSeconds: info.slotToleranceSeconds,
       },
       source: {
         width: info.width, height: info.height,
@@ -361,6 +372,9 @@ export async function run(options) {
       },
       summary: {
         slots: plan.total,
+        cells: plan.total,
+        frames: writer.filledSlots,
+        packedCells: 0,
         sheets: plan.sheets,
         filledSlots: writer.filledSlots,
         emptySlots: writer.emptySlots,
@@ -376,6 +390,9 @@ export async function run(options) {
     return {
       tool: meta.tool,
       version: meta.version,
+      schemaVersion: meta.schemaVersion,
+      imagesWritten: meta.imagesWritten,
+      output: meta.output,
       input: meta.input,
       generatedAt: meta.generatedAt,
       range: meta.range,

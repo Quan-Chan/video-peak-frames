@@ -82,11 +82,14 @@ test('10fps：每秒 5 张图，空帧按槽位占位且不压实', async () => 
   assert.equal(onDisk.sheets.length, 5);
 });
 
-test('dry-run 只生成 manifest，不写图片', async () => {
+test('dry-run 只生成完整结果存档，不写图片', async () => {
   const outDir = path.join(tmp, 'dry');
   const manifest = await run({ ...BASE, input: src10, outDir, dryRun: true });
   assert.equal(manifest.summary.sheets, 5);
-  assert.ok(manifest.sheets.every((s) => s.file === null));
+  assert.equal(manifest.imagesWritten, false);
+  assert.equal(manifest.schemaVersion, 1);
+  assert.ok(manifest.sheets.every((s) => typeof s.file === 'string' && s.file.endsWith('.jpg')));
+  assert.ok(manifest.sheets.every((s) => s.width > 0 && s.height > 0));
   const files = await readdir(outDir);
   assert.deepEqual(files, ['manifest.json']);
 });

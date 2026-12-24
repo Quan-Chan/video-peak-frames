@@ -9,6 +9,7 @@ import { SegmentSheetWriter } from './segment-writer.js';
 import { sanitizeVideoName } from './naming.js';
 import { resolveCommonOptions, outputSupportsAlpha } from './prepare.js';
 import { ManifestSpool, readSheets } from './manifest.js';
+import { PLAN_SCHEMA_VERSION, outputDescriptor } from './plan.js';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
@@ -180,15 +181,21 @@ export async function runAdaptive(options) {
   let windowCandidateSlots = 0;
   let windowActivitySum = 0;
   let flushedWindows = 0;
+  let clampedMinWindows = 0;
+  let clampedMaxWindows = 0;
   let cellIndex = 0;
 
   const windowStartOf = (index) => index * windowSlotsPerWindow * slotSec;
   const windowEndOf = (index) => Math.min(segmentDuration, (index + 1) * windowSlotsPerWindow * slotSec);
 
+  const outputDesc = outputDescriptor({
+    layout, cellWidth, cellHeight, gap, perSheet,
+  });
+
   let writer = null;
   try {
     writer = new SegmentSheetWriter({
-      perSheet,
+      perSheet, output: outputDesc,
       startSec, videoName: sanitizeVideoName(input),
       quality, layout, ext,
       cellWidth, cellHeight, format: ext,
@@ -236,6 +243,8 @@ export async function runAdaptive(options) {
         });
         // 实际落到的帧率（可能被源帧率/候选数封顶），写入 manifest 便于核对。
         windowFps = count / duration;
+        if (count <= minFps * duration + 1e-6) clampedMinWindows++;
+        if (count >= upperFps * duration - 1e-6) clampedMaxWindows++;
         const segments = splitWindowSegments({
           windowIndex, windowFps,
           windowStart: start, windowEnd: end,
@@ -309,6 +318,9 @@ export async function runAdaptive(options) {
     const meta = {
       tool: 'video-peak-frames',
       version: pkg.version,
+      schemaVersion: PLAN_SCHEMA_VERSION,
+      imagesWritten: !dryRun,
+      output: outputDesc,
       input: path.resolve(input),
       generatedAt: new Date().toISOString(),
       range: { start: startSec, end: endSec ?? startSec + segmentDuration },
@@ -321,10 +333,11 @@ export async function runAdaptive(options) {
         baseSlotSeconds: slotSec,
         windowSeconds: 1, adaptLow, adaptHigh,
         adaptMetric: 'window-mean-local-peak',
-        layout, layoutCells, cell: [cellWidth, cellHeight],
+        layout, layoutCells, cell: [cellWidth, cellHeight], gap,
         format: ext, quality, preserveAlpha,
         annotate, stampPos, stampDir,
         metric: 'local-peak', blockPx, sample: [SAMPLE_W, SAMPLE_H], noiseFloor,
+        boundaryEpsilonSeconds: info.slotToleranceSeconds,
       },
       source: {
         width: info.width, height: info.height,
@@ -344,8 +357,13 @@ export async function runAdaptive(options) {
       },
       summary: {
         slots: cellIndex,
+        cells: cellIndex,
+        frames: writer.filledSlots,
+        packedCells: 0,
         sheets: writer.sheets,
         windows: flushedWindows,
+        clampedMinWindows,
+        clampedMaxWindows,
         avgFps: segmentDuration > 0 ? Number((cellIndex / segmentDuration).toFixed(3)) : 0,
         filledSlots: writer.filledSlots,
         emptySlots: writer.emptySlots,
@@ -361,6 +379,9 @@ export async function runAdaptive(options) {
     return {
       tool: meta.tool,
       version: meta.version,
+      schemaVersion: meta.schemaVersion,
+      imagesWritten: meta.imagesWritten,
+      output: meta.output,
       input: meta.input,
       generatedAt: meta.generatedAt,
       range: meta.range,

@@ -107,7 +107,7 @@ m.sheets 是 getter，每访问一次就重新读一次磁盘上的 manifest.jso
 | -o, --out | ./frames | 目录 | 图片与 manifest 都写在这。目录不清理 |
 | --start | 0 | 秒，≥0 | 只解码该区间。槽 0 的时间原点取区间内第一帧的 pts，不严格等于 --start |
 | --end | 片尾 | 秒 | 必须大于 --start。超过片长不报错，多出来的槽全填空帧 |
-| --dry-run | 关 | 开关 | 只写 manifest.json，不写图片；sheets[].file 为 null 且没有 width/height。只省合成与编码，解码和打分照跑，所以耗时接近全量；预算模式则只解码一遍 |
+| --dry-run | 关 | 开关 | 写完整结果存档 manifest.json，不生成图片；sheets[].file 为计划文件名、width/height 与坐标齐全，顶层 imagesWritten=false。只省合成与编码，解码和打分照跑，所以耗时接近全量；预算模式则只解码一遍 |
 | --quiet | 关 | 开关 | 什么都不打印，包括最后的汇总行 |
 
 ### 采样
@@ -235,7 +235,7 @@ m.sheets 是 getter，每访问一次就重新读一次磁盘上的 manifest.jso
 
 ## manifest.json
 
-顶层：tool（固定常量 video-peak-frames）、version（取自 package.json）、input、generatedAt、range{start,end}、fileNamePattern、params、source、summary、sheets。
+顶层：tool（固定常量 video-peak-frames）、version（取自 package.json）、schemaVersion（结构版本，当前 1）、imagesWritten（是否生成图片）、output{canvas,gap,cell,layout,cols,rows,layoutCells,cellsPerSheet,maxSubFrames}、input、generatedAt、range{start,end}、fileNamePattern、params、source、summary、sheets。
 
 运行期间目录里会出现 .manifest.json.tmp 与 .manifest-sheets.tmp：sheets 是逐张图流式追加进 spool 的，内存占用不随片长增长，结束时一次性 rename 替换成 manifest.json。中途被打断时临时文件会被清掉，已有的 manifest.json 不会被破坏。
 
@@ -243,8 +243,8 @@ m.sheets 是 getter，每访问一次就重新读一次磁盘上的 manifest.jso
 - source：width、height、duration（原片总长）、segmentDuration（本次区间）、rFrameRate、avgFrameRate、codec、formatName、frameCount、durationSource（stream / format / packets）、hasAlpha、decodedFrames、ptsFrameCount、ptsSource。
 - summary：slots（槽数或区段数）、sheets、filledSlots、emptySlots、emptyReasons{no-frame, beyond-duration}；自适应/预算额外 windows、avgFps。固定模式没有 avgFps，等效平均采样率用 filledSlots / (range.end - range.start) 自己算。
 - sheets[]：index、file、span[起,止]（4 位小数）、width、height、cells[]。
-- cells[]：slot、start、empty、reason、pts（选中帧在原片时间轴上的秒）、frameIndex（该帧在本次区间内的解码序号，不是全片帧号）、score、globalMAD、candidates（本槽候选帧数）、pickedBy。
-  - 固定模式的 cell 有 10 个键；自适应与预算在 start 之后多 end、duration，并在末尾多 window（所属 1 秒窗口序号）与 windowFps（该窗口实际帧率）。
+- cells[]：slot、rect（在画布上的 [left, top, width, height]）、kind（当前均为 single）、start、end、duration、empty、reason、pts（选中帧在原片时间轴上的秒）、frameIndex（该帧在本次区间内的解码序号，不是全片帧号）、score、globalMAD、candidates（本槽候选帧数）、pickedBy。
+  - 自适应与预算在末尾多 window（所属 1 秒窗口序号）与 windowFps（该窗口实际帧率）。
   - pickedBy 取 peak 或 mid-slot，空帧为 null。
   - score 语义有差别：固定/自适应记的是"槽内最高分"，即使实际选的是 mid-slot 那一帧；预算记的是"实际被选中帧"的分。
 

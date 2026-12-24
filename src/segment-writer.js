@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { composeSheet } from './compose.js';
 import { buildFileName } from './naming.js';
+import { cellRect } from './plan.js';
 
 /**
  * 区段模式的单图写队列，自适应模式与预算模式共用。
@@ -11,6 +12,7 @@ import { buildFileName } from './naming.js';
 export class SegmentSheetWriter {
   constructor(options) {
     this.perSheet = options.perSheet;
+    this.output = options.output;
     this.maxInflight = options.maxInflight ?? 2;
     this.manifest = options.manifest;
 
@@ -93,7 +95,7 @@ export class SegmentSheetWriter {
     this.queue.push({
       index,
       name: file,
-      file: this.dryRun ? null : file,
+      file,
       span: [absStart, absEnd],
       cells,
       composed: cellForCompose,
@@ -104,19 +106,19 @@ export class SegmentSheetWriter {
 
   async shift() {
     const job = this.queue.shift();
-    const size = await job.done;
+    await job.done;
 
     const entry = {
       index: job.index,
       file: job.file,
       span: [Number(job.span[0].toFixed(4)), Number(job.span[1].toFixed(4))],
+      width: this.output.canvas[0],
+      height: this.output.canvas[1],
     };
-    if (size) {
-      entry.width = size.width;
-      entry.height = size.height;
-    }
-    entry.cells = job.composed.map((cell) => ({
+    entry.cells = job.composed.map((cell, position) => ({
       slot: cell.slot,
+      rect: cellRect(position, this.output),
+      kind: 'single',
       start: Number((this.startSec + cell.start).toFixed(4)),
       end: Number((this.startSec + cell.end).toFixed(4)),
       duration: Number((cell.end - cell.start).toFixed(4)),

@@ -105,7 +105,7 @@ node bin/cli.mjs input.mp4 -o out --budget
 node bin/cli.mjs input.mp4 -o out --budget --budget-fps 10 --max-fps 30
 ```
 
-`--dry-run` 只写 `manifest.json`。`--help` 输出全部参数。
+`--dry-run` 正常完成分析决策并输出完整结果存档 `manifest.json`，不生成图片。`--help` 输出全部参数。
 
 ## 参数
 
@@ -136,7 +136,7 @@ node bin/cli.mjs input.mp4 -o out --budget --budget-fps 10 --max-fps 30
 | `--stamp-dir` | `h-lr` | 文字方向：`h-lr` `h-rl` `v-tb` `v-bt`；中文可用：从左至右横向 从右至左横向 从上至下竖向 从下至上竖向 |
 | `--noise-floor` | `0` | 变化量地板，0-255 |
 | `--block-size` | `16` | 局部变化检测的分块边长，采样像素 |
-| `--dry-run` |  | 只写 `manifest.json` |
+| `--dry-run` |  | 输出完整结果存档 `manifest.json`，不生成图片 |
 | `--quiet` |  | 不打印进度 |
 
 ## 输出
@@ -153,7 +153,7 @@ node bin/cli.mjs input.mp4 -o out --budget --budget-fps 10 --max-fps 30
 clip__t5.00s-5.40s__q90__2x2__00001.jpg
 ```
 
-`manifest.json` 含 `range`、`params`、`source`、`summary`、`sheets` 五段。`sheets` 每项对应一张图片，记录时间区间与逐格的槽号、时间戳、得分、候选帧数、选中依据。
+`manifest.json` 含 `schemaVersion`、`imagesWritten`、`output`、`range`、`params`、`source`、`summary`、`sheets`。`output` 描述画布尺寸、间距、单格尺寸、列行数与每图格数；`sheets` 每项对应一张图片，记录文件名、时间区间、画布尺寸与逐格的槽号、`rect`（画布坐标）、`kind`（当前为 `single`）、起止时间、时间戳、得分、候选帧数与选中依据。`--dry-run` 写出的存档与实际产物同构，文件名与坐标已定，只是不生成图片。
 
 `params.preserveAlpha` 记录本次是否保留透明通道（输出 `png` / `webp` 且源含 alpha 时为 true）；`source` 段同时记录 `codec`、`formatName`、`animated`、`frameCount`、`durationSource`、`hasAlpha`，便于核对输入格式与动图信息。
 

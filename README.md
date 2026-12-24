@@ -105,7 +105,7 @@ node bin/cli.mjs input.mp4 -o out --budget
 node bin/cli.mjs input.mp4 -o out --budget --budget-fps 10 --max-fps 30
 ```
 
-`--dry-run` writes `manifest.json` only. `--help` lists all options.
+`--dry-run` completes the full analysis and writes the complete result archive `manifest.json` without generating images. `--help` lists all options.
 
 ## Options
 
@@ -136,7 +136,7 @@ node bin/cli.mjs input.mp4 -o out --budget --budget-fps 10 --max-fps 30
 | `--stamp-dir` | `h-lr` | Text direction: `h-lr` `h-rl` `v-tb` `v-bt` |
 | `--noise-floor` | `0` | Change floor, 0-255 |
 | `--block-size` | `16` | Block side for local change detection, in sample pixels |
-| `--dry-run` |  | Write `manifest.json` only |
+| `--dry-run` |  | Write the complete result archive `manifest.json` without generating images |
 | `--quiet` |  | Suppress progress output |
 
 ## Output
@@ -153,7 +153,7 @@ Times refer to the original video timeline. Example:
 clip__t5.00s-5.40s__q90__2x2__00001.jpg
 ```
 
-`manifest.json` contains `range`, `params`, `source`, `summary`, and `sheets`. Each entry of `sheets` corresponds to one image and records its time range and, per cell, the slot number, timestamp, score, candidate count, and selection basis.
+`manifest.json` contains `schemaVersion`, `imagesWritten`, `output`, `range`, `params`, `source`, `summary`, and `sheets`. `output` describes canvas size, gap, cell size, grid dimensions, and cells per sheet. Each entry of `sheets` corresponds to one image and records its file name, time range, canvas size, and per-cell slot number, `rect` (canvas coordinates), `kind` (currently `single`), start/end times, timestamp, score, candidate count, and selection basis. The `--dry-run` archive is isomorphic to the full run: file names and coordinates are final, only image generation is skipped.
 
 `params.preserveAlpha` records whether transparency was preserved (true when the output is `png` / `webp` and the source has alpha); the `source` section also records `codec`, `formatName`, `animated`, `frameCount`, `durationSource`, and `hasAlpha` for auditing the input and animation metadata.
 
