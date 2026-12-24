@@ -2,7 +2,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, rm, readdir } from 'node:fs/promises';
+import { mkdtemp, rm, readdir, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ffmpegPath, ensureBinaries } from '../src/probe.js';
@@ -118,6 +118,20 @@ test('3x3 每格 2x2：一张图 36 帧', async () => {
   assert.ok(cells.every((c) => c.kind === 'quad' && c.subCells.every((s) => !s.unused)));
   const rects = cells.flatMap((c) => c.subCells.map((s) => s.rect));
   assert.equal(new Set(rects.map((r) => r.join(','))).size, 36);
+});
+
+test('密集打包开启时 onSheet 只触发一次且拿到的就是最终四格图片', async () => {
+  const outDir = path.join(tmp, 'dense-cb');
+  const events = [];
+  const manifest = await run({
+    ...BASE, input: src60, outDir, end: 0.8,
+    slotsPerSecond: 5, densePack: true, denseCellsPerSheet: 1,
+    onSheet: (sheet) => events.push(sheet),
+  });
+  assert.equal(events.length, manifest.sheets.length);
+  const first = events[0];
+  const onDisk = await readFile(path.join(outDir, manifest.sheets[0].file));
+  assert.deepEqual(first.buffer, onDisk);
 });
 
 test('低帧率源每格不足两帧时不细分，保持原有单帧语义', async () => {

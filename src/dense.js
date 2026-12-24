@@ -248,11 +248,18 @@ export async function applyDensePack({
 
     if (!dryRun) {
       const file = path.join(options.outDir, sheet.file);
-      await composeSheet({
+      const size = await composeSheet({
         cells: overlays,
         cellWidth, cellHeight, layout, outFile: file,
         format, quality, annotate, gap, stampPos, stampDir, outputAlpha,
+        wantBuffer: Boolean(options.onSheet),
       });
+      if (options.onSheet && size?.buffer) {
+        options.onSheet({
+          index: sheet.index, file: sheet.file, span: sheet.span,
+          width: sheet.width, height: sheet.height, buffer: size.buffer,
+        });
+      }
     }
     for (const bucket of buckets) {
       for (const item of bucket) {

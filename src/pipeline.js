@@ -227,11 +227,12 @@ class SheetWriter {
 export async function run(options) {
   try {
     if (options.signal?.aborted) throw new VpfError(ERROR_CODES.ABORTED, '已中止');
+    const initialOptions = options.densePack ? { ...options, onSheet: null } : options;
     const base = options.budget
-      ? await runBudget(options)
+      ? await runBudget(initialOptions)
       : options.adaptive
-        ? await runAdaptive(options)
-        : await runFixed(options);
+        ? await runAdaptive(initialOptions)
+        : await runFixed(initialOptions);
     if (!options.densePack) return base;
 
     const manifestPath = path.join(options.outDir, 'manifest.json');
