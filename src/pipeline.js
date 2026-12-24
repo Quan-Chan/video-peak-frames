@@ -2,7 +2,8 @@ import { mkdir } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { probe, sourceNotices } from './probe.js';
-import { decodeFrames } from './decode.js';
+import { decodeFrames, releaseFrameBuffer } from './decode.js';
+import { VpfError, ERROR_CODES, withCode } from './errors.js';
 import { getGraySampler, changeScore, createScoreScratch, BLOCK_PX, SAMPLE_W, SAMPLE_H } from './score.js';
 import { slotLayout, slotIndexOf } from './slots.js';
 import { composeSheet } from './compose.js';
@@ -54,6 +55,10 @@ class SheetWriter {
     this.dryRun = options.dryRun;
     this.quiet = options.quiet;
     this.outputAlpha = options.outputAlpha ?? false;
+    this.onProgress = options.onProgress ?? null;
+    this.onSheet = options.onSheet ?? null;
+    this.signal = options.signal ?? null;
+    this.emitBuffer = Boolean(this.onSheet);
 
     this.queue = [];
     this.enqueued = 0;
@@ -90,6 +95,7 @@ class SheetWriter {
 
   /** 入队第 sheetIndex 张图。队列满时先结算最早的一张。 */
   async write(sheetIndex) {
+    if (this.signal?.aborted) throw new VpfError(ERROR_CODES.ABORTED, '已中止');
     const cells = this.buildCells(sheetIndex);
     const absStart = this.startSec + cells[0].start;
     const absEnd = this.startSec + cells[cells.length - 1].end;
@@ -126,6 +132,7 @@ class SheetWriter {
         stampPos: this.stampPos,
         stampDir: this.stampDir,
         outputAlpha: this.outputAlpha,
+        wantBuffer: this.emitBuffer,
       });
     }
     // 失败在 shift 里重新抛出；这里先挂一个空处理，避免队列中其余图触发未捕获拒绝。
@@ -148,7 +155,7 @@ class SheetWriter {
   /** 结算最早入队的一张图：写 manifest 片段、累计摘要、释放帧缓冲。 */
   async shift() {
     const job = this.queue.shift();
-    await job.done;
+    const size = await job.done;
 
     const entry = {
       index: job.index,
@@ -186,8 +193,25 @@ class SheetWriter {
       }
     }
     for (let i = job.from; i < job.to; i++) this.results.delete(i);
-    for (const cell of job.cells) cell.buffer = null;
+    for (const cell of job.cells) {
+      if (cell.buffer) releaseFrameBuffer(cell.buffer);
+      cell.buffer = null;
+    }
     for (const cell of job.composed) cell.buffer = null;
+
+    if (this.onSheet && size?.buffer) {
+      this.onSheet({
+        index: job.index, file: job.file, span: entry.span,
+        width: entry.width, height: entry.height, buffer: size.buffer,
+      });
+    }
+    if (this.onProgress) {
+      const filled = job.cells.filter((cell) => !cell.empty).length;
+      this.onProgress({
+        sheet: job.index, sheets: this.totalSheets, file: job.file,
+        filled, cells: job.cells.length,
+      });
+    }
 
     if (!this.quiet) {
       const filled = job.cells.filter((cell) => !cell.empty).length;
@@ -201,37 +225,42 @@ class SheetWriter {
 }
 
 export async function run(options) {
-  const base = options.budget
-    ? await runBudget(options)
-    : options.adaptive
-      ? await runAdaptive(options)
-      : await runFixed(options);
-  if (!options.densePack) return base;
+  try {
+    if (options.signal?.aborted) throw new VpfError(ERROR_CODES.ABORTED, '已中止');
+    const base = options.budget
+      ? await runBudget(options)
+      : options.adaptive
+        ? await runAdaptive(options)
+        : await runFixed(options);
+    if (!options.densePack) return base;
 
-  const manifestPath = path.join(options.outDir, 'manifest.json');
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  await applyDensePack({
-    input: base.input,
-    manifestPath,
-    manifest,
-    options: {
-      ...options,
-      startSec: base.range.start,
-      hasAlpha: manifest.source.hasAlpha,
-      preserveAlpha: manifest.params.preserveAlpha,
-      outputAlpha: manifest.params.preserveAlpha,
-      cellsPerSheet: options.denseCellsPerSheet ?? DENSE_DEFAULTS.cellsPerSheet,
-      noveltyRatio: options.denseNoveltyRatio ?? DENSE_DEFAULTS.noveltyRatio,
-      absoluteFloor: DENSE_DEFAULTS.absoluteFloor,
-      maxCandidates: DENSE_DEFAULTS.maxCandidates,
-    },
-  });
-  return {
-    ...base,
-    params: manifest.params,
-    output: manifest.output,
-    summary: manifest.summary,
-  };
+    const manifestPath = path.join(options.outDir, 'manifest.json');
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    await applyDensePack({
+      input: base.input,
+      manifestPath,
+      manifest,
+      options: {
+        ...options,
+        startSec: base.range.start,
+        hasAlpha: manifest.source.hasAlpha,
+        preserveAlpha: manifest.params.preserveAlpha,
+        outputAlpha: manifest.params.preserveAlpha,
+        cellsPerSheet: options.denseCellsPerSheet ?? DENSE_DEFAULTS.cellsPerSheet,
+        noveltyRatio: options.denseNoveltyRatio ?? DENSE_DEFAULTS.noveltyRatio,
+        absoluteFloor: DENSE_DEFAULTS.absoluteFloor,
+        maxCandidates: DENSE_DEFAULTS.maxCandidates,
+      },
+    });
+    return {
+      ...base,
+      params: manifest.params,
+      output: manifest.output,
+      summary: manifest.summary,
+    };
+  } catch (error) {
+    throw withCode(error, ERROR_CODES.INTERNAL);
+  }
 }
 
 async function runFixed(options) {
@@ -292,6 +321,7 @@ async function runFixed(options) {
       cellWidth, cellHeight, format: ext,
       annotate, gap, stampPos, stampDir,
       outDir, dryRun, quiet, manifest, outputAlpha: preserveAlpha,
+      onProgress: options.onProgress, onSheet: options.onSheet, signal: options.signal,
     });
 
     const flushReady = async () => {
@@ -307,6 +337,10 @@ async function runFixed(options) {
       // 默认 noiseFloor=0：严格取槽内变化最大的一帧。
       // 显式调高后，整槽都低于地板（近似静止）才退化为取槽中附近一帧。
       const picked = hasPeak ? best : (mid ?? best);
+      for (const candidate of new Set([best, mid])) {
+        if (candidate && candidate !== picked && candidate.buffer) releaseFrameBuffer(candidate.buffer);
+      }
+      if (dryRun && picked.buffer) releaseFrameBuffer(picked.buffer);
       results.set(currentSlot, {
         pts: picked.pts,
         frameIndex: picked.frameIndex,
@@ -322,7 +356,7 @@ async function runFixed(options) {
 
     for await (const frame of decodeFrames({
       input, cellWidth, cellHeight, start: startSec, end: endSec,
-      hasAlpha: info.hasAlpha, preserveAlpha,
+      hasAlpha: info.hasAlpha, preserveAlpha, signal: options.signal,
     })) {
       decoded++;
       const index = frame.index;
@@ -346,7 +380,10 @@ async function runFixed(options) {
       }
 
       // 区间之外的尾部帧不参与打分（时间戳单调递增，不会再有槽内帧）。
-      if (slotIndex >= plan.total) continue;
+      if (slotIndex >= plan.total) {
+        releaseFrameBuffer(frame.buffer);
+        continue;
+      }
 
       const currentGray = grayBuffers[grayIndex];
       graySampler(frame.buffer, currentGray);
@@ -359,9 +396,15 @@ async function runFixed(options) {
         buffer: frame.buffer, pts, frameIndex: index, channels: frame.channels,
         score, globalMAD: change.globalMAD, index: candidateCount,
       };
+      const oldBest = best;
+      const oldMid = mid;
       if (!best || score > best.score) best = candidate;
       if (candidateCount % 2 === 0) mid = candidate;
       candidateCount++;
+      for (const old of new Set([oldBest, oldMid])) {
+        if (old && old !== best && old !== mid && old.buffer) releaseFrameBuffer(old.buffer);
+      }
+      if (candidate !== best && candidate !== mid) releaseFrameBuffer(candidate.buffer);
     }
     closeSlot();
     closedThrough = plan.total - 1;

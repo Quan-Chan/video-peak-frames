@@ -7,6 +7,7 @@ import { parseLayout, capacityError } from '../src/compose.js';
 import { ADAPTIVE_DEFAULTS } from '../src/adaptive.js';
 import { BUDGET_DEFAULTS } from '../src/budget.js';
 import { DENSE_DEFAULTS } from '../src/dense.js';
+import { VpfError, ERROR_CODES } from '../src/errors.js';
 
 const HELP = `视频抽帧工具 vpf
 
@@ -111,7 +112,7 @@ const DIR_ALIAS = {
 };
 
 function fail(message) {
-  throw new Error(message);
+  throw new VpfError(ERROR_CODES.OPTION, message);
 }
 
 function parseCell(text) {

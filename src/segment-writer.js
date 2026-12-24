@@ -2,6 +2,8 @@ import path from 'node:path';
 import { composeSheet } from './compose.js';
 import { buildFileName } from './naming.js';
 import { cellRect } from './plan.js';
+import { releaseFrameBuffer } from './decode.js';
+import { VpfError, ERROR_CODES } from './errors.js';
 
 /**
  * 区段模式的单图写队列，自适应模式与预算模式共用。
@@ -32,6 +34,10 @@ export class SegmentSheetWriter {
     this.dryRun = options.dryRun;
     this.quiet = options.quiet;
     this.outputAlpha = options.outputAlpha ?? false;
+    this.onProgress = options.onProgress ?? null;
+    this.onSheet = options.onSheet ?? null;
+    this.signal = options.signal ?? null;
+    this.emitBuffer = Boolean(this.onSheet);
 
     this.cells = [];
     this.queue = [];
@@ -49,6 +55,7 @@ export class SegmentSheetWriter {
 
   async flushSheet() {
     if (!this.cells.length) return;
+    if (this.signal?.aborted) throw new VpfError(ERROR_CODES.ABORTED, '已中止');
     const cells = this.cells;
     this.cells = [];
     const index = ++this.sheets;
@@ -87,6 +94,7 @@ export class SegmentSheetWriter {
         stampPos: this.stampPos,
         stampDir: this.stampDir,
         outputAlpha: this.outputAlpha,
+        wantBuffer: this.emitBuffer,
       });
     }
     // 失败在 shift 里重新抛出；这里先挂一个空处理，避免队列中其余图触发未捕获拒绝。
@@ -106,7 +114,7 @@ export class SegmentSheetWriter {
 
   async shift() {
     const job = this.queue.shift();
-    await job.done;
+    const size = await job.done;
 
     const entry = {
       index: job.index,
@@ -144,8 +152,25 @@ export class SegmentSheetWriter {
         this.filledSlots++;
       }
     }
-    for (const cell of job.cells) cell.buffer = null;
+    for (const cell of job.cells) {
+      if (cell.buffer) releaseFrameBuffer(cell.buffer);
+      cell.buffer = null;
+    }
     for (const cell of job.composed) cell.buffer = null;
+
+    if (this.onSheet && size?.buffer) {
+      this.onSheet({
+        index: job.index, file: job.file, span: entry.span,
+        width: entry.width, height: entry.height, buffer: size.buffer,
+      });
+    }
+    if (this.onProgress) {
+      const filled = job.cells.filter((cell) => !cell.empty).length;
+      this.onProgress({
+        sheet: job.index, sheets: null, file: job.file,
+        filled, cells: job.cells.length,
+      });
+    }
 
     if (!this.quiet) {
       const filled = job.cells.filter((cell) => !cell.empty).length;

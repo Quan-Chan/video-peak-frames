@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { probe, sourceNotices } from './probe.js';
-import { decodeFrames } from './decode.js';
+import { decodeFrames, releaseFrameBuffer } from './decode.js';
 import {
   getGraySampler, changeScore, createScoreScratch, BLOCK_PX, SAMPLE_W, SAMPLE_H,
 } from './score.js';
@@ -11,6 +11,7 @@ import { resolveCommonOptions, outputSupportsAlpha } from './prepare.js';
 import { ManifestSpool, readSheets } from './manifest.js';
 import { SegmentSheetWriter } from './segment-writer.js';
 import { PLAN_SCHEMA_VERSION, outputDescriptor } from './plan.js';
+import { ERROR_CODES, withCode } from './errors.js';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
@@ -124,7 +125,7 @@ function createSlotRecords(totalSlots) {
  */
 async function scanSlotRecords({
   input, cellWidth, cellHeight, startSec, endSec,
-  maxFps, totalSlots, sourceFps, noiseFloor, blockPx, hasAlpha,
+  maxFps, totalSlots, sourceFps, noiseFloor, blockPx, hasAlpha, signal,
 }) {
   const records = createSlotRecords(totalSlots);
   const sampler = getGraySampler(cellWidth, cellHeight);
@@ -156,6 +157,7 @@ async function scanSlotRecords({
 
   for await (const frame of decodeFrames({
     input, cellWidth, cellHeight, start: startSec, end: endSec, hasAlpha,
+    signal,
   })) {
     decoded++;
     const index = frame.index;
@@ -175,7 +177,10 @@ async function scanSlotRecords({
     }
 
     // 区间之外的尾部帧不参与打分；时间戳单调，后续也不会再回到区间内。
-    if (slotIndex < 0 || slotIndex >= totalSlots) continue;
+    if (slotIndex < 0 || slotIndex >= totalSlots) {
+      releaseFrameBuffer(frame.buffer);
+      continue;
+    }
 
     const currentGray = grayBuffers[grayIndex];
     sampler(frame.buffer, currentGray);
@@ -193,6 +198,8 @@ async function scanSlotRecords({
     if (!slotBest || candidate.score > slotBest.score) slotBest = candidate;
     if (slotCount % 2 === 0) slotMid = candidate;
     slotCount++;
+    // 扫描阶段只留数值，不留像素：当前帧缓冲立即归还缓冲池。
+    releaseFrameBuffer(frame.buffer);
   }
 
   closeSlot();
@@ -431,7 +438,7 @@ function validateBudgetOptions({ budgetFps, minFps, maxFps, decaySeconds }) {
  */
 async function captureSegments({
   input, cellWidth, cellHeight, startSec, endSec,
-  maxFps, sourceFps, segments, writer, hasAlpha, preserveAlpha,
+  maxFps, sourceFps, segments, writer, hasAlpha, preserveAlpha, signal,
 }) {
   let next = 0;
   let ptsBase = null;
@@ -440,6 +447,7 @@ async function captureSegments({
   const settle = async (index) => {
     const segment = segments[index];
     const buffer = segment.buffer ?? segment.fallbackBuffer ?? null;
+    if (segment.buffer && segment.fallbackBuffer) releaseFrameBuffer(segment.fallbackBuffer);
     segment.buffer = buffer;
     segment.fallbackBuffer = null;
     segment.empty = !buffer;
@@ -448,7 +456,7 @@ async function captureSegments({
   };
 
   for await (const frame of decodeFrames({
-    input, cellWidth, cellHeight, start: startSec, end: endSec, hasAlpha, preserveAlpha,
+    input, cellWidth, cellHeight, start: startSec, end: endSec, hasAlpha, preserveAlpha, signal,
   })) {
     if (frame.pts != null && ptsBase === null) ptsBase = frame.pts;
     const pts = frame.pts == null
@@ -461,7 +469,10 @@ async function captureSegments({
       await settle(next);
       next++;
     }
-    if (next >= segments.length) continue;
+    if (next >= segments.length) {
+      releaseFrameBuffer(frame.buffer);
+      continue;
+    }
 
     const segment = segments[next];
     // 命中目标帧号就定稿；先到的同槽帧暂存为兜底，目标帧到达后释放。
@@ -469,11 +480,18 @@ async function captureSegments({
       if (frame.index === segment.frameIndex) {
         segment.buffer = frame.buffer;
         segment.channels = frame.channels;
-        segment.fallbackBuffer = null;
+        if (segment.fallbackBuffer) {
+          releaseFrameBuffer(segment.fallbackBuffer);
+          segment.fallbackBuffer = null;
+        }
       } else if (!segment.fallbackBuffer) {
         segment.fallbackBuffer = frame.buffer;
         segment.channels = frame.channels;
+      } else {
+        releaseFrameBuffer(frame.buffer);
       }
+    } else {
+      releaseFrameBuffer(frame.buffer);
     }
   }
 
@@ -498,7 +516,11 @@ export async function runBudget(options) {
     dryRun = false, quiet = false,
   } = options;
 
-  validateBudgetOptions({ budgetFps, minFps, maxFps, decaySeconds });
+  try {
+    validateBudgetOptions({ budgetFps, minFps, maxFps, decaySeconds });
+  } catch (error) {
+    throw withCode(error, ERROR_CODES.OPTION);
+  }
   const { ext, layoutCells, perSheet, startSec, endSec } = resolveCommonOptions(options);
 
   const info = await probe(input);
@@ -507,7 +529,7 @@ export async function runBudget(options) {
   const preserveAlpha = info.hasAlpha && outputSupportsAlpha(ext);
   for (const notice of sourceNotices(info, { preserveAlpha })) console.error(`[警告] ${notice}`);
   const segmentDuration = endSec != null ? endSec - startSec : Math.max(info.duration - startSec, 0);
-  if (!(segmentDuration > 0)) throw new Error('截取区间为空，无法抽帧');
+  if (!(segmentDuration > 0)) throw withCode(new Error('截取区间为空，无法抽帧'), ERROR_CODES.OPTION);
 
   const slotSec = 1 / maxFps;
   const totalSlots = Math.max(1, Math.ceil(segmentDuration / slotSec - 1e-9));
@@ -520,6 +542,7 @@ export async function runBudget(options) {
   const { records, decoded } = await scanSlotRecords({
     input, cellWidth, cellHeight, startSec, endSec,
     maxFps, totalSlots, sourceFps, noiseFloor, blockPx, hasAlpha: info.hasAlpha,
+    signal: options.signal,
   });
   const windows = buildWindows(records, totalSlots, windowSlots, slotSec, segmentDuration);
 
@@ -533,7 +556,13 @@ export async function runBudget(options) {
     windows[index].activity = smoothedActivities[index];
   }
 
-  const { counts } = allocateBudget({ windows, totalFrames, minFps, maxFps });
+  let allocation;
+  try {
+    allocation = allocateBudget({ windows, totalFrames, minFps, maxFps });
+  } catch (error) {
+    throw withCode(error, ERROR_CODES.BUDGET_INFEASIBLE);
+  }
+  const { counts } = allocation;
   let clampedMinWindows = 0;
   let clampedMaxWindows = 0;
   for (let i = 0; i < windows.length; i++) {
@@ -565,6 +594,7 @@ export async function runBudget(options) {
     cellWidth, cellHeight, format: ext,
     annotate, gap, stampPos, stampDir,
     outDir, dryRun, quiet, manifest, outputAlpha: preserveAlpha,
+    onProgress: options.onProgress, onSheet: options.onSheet, signal: options.signal,
   });
 
   try {
@@ -574,7 +604,7 @@ export async function runBudget(options) {
       await captureSegments({
         input, cellWidth, cellHeight, startSec, endSec,
         maxFps, sourceFps, segments, writer,
-        hasAlpha: info.hasAlpha, preserveAlpha,
+        hasAlpha: info.hasAlpha, preserveAlpha, signal: options.signal,
       });
     }
     await writer.finish();

@@ -75,7 +75,10 @@ license: MIT
       noiseFloor: 0, blockPx: 16, dryRun: false, quiet: true,
       // adaptive: true, minFps, maxFps, adaptLow, adaptHigh
       // budget: true, budgetFps, minFps, maxFps, decaySeconds
+      // 可选回调与中止：onProgress(事件)、onSheet({ index, file, span, width, height, buffer })、signal(AbortSignal)
     });
+
+错误对象带 code（E_OPTION / E_INPUT / E_FFMPEG / E_BUDGET_INFEASIBLE / E_ABORTED / E_INTERNAL），CLI 仍只打印中文文案。
 
 m.sheets 是 getter，每访问一次就重新读一次磁盘上的 manifest.json 并解析，不是缓存。批量扫参数、或者要直接读槽数据而不解析 CLI 输出时用这个，比反复 spawn 进程干净；循环里多次用就自己取一次存起来。
 

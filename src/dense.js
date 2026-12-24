@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { readFile, writeFile, rename, rm } from 'node:fs/promises';
 import sharp from 'sharp';
-import { decodeFrames } from './decode.js';
+import { decodeFrames, releaseFrameBuffer } from './decode.js';
+import { VpfError, ERROR_CODES } from './errors.js';
 import { getGraySampler, changeScore, createScoreScratch, BLOCK_PX, SAMPLE_W, SAMPLE_H } from './score.js';
 import { composeSheet } from './compose.js';
 import { subRect } from './plan.js';
@@ -136,11 +137,13 @@ export async function applyDensePack({
 
     // 一次解码覆盖整张图的时间跨度，按 cell 时间区间归桶。
     if (!(spanEnd > spanStart)) continue;
+    if (options.signal?.aborted) throw new VpfError(ERROR_CODES.ABORTED, '已中止');
     for await (const frame of decodeFrames({
       input, cellWidth, cellHeight,
       start: Math.max(0, spanStart - 0.001),
       end: spanEnd + 0.001,
       hasAlpha, preserveAlpha,
+      signal: options.signal,
     })) {
       if (frame.pts != null && ptsBase === null) ptsBase = frame.pts;
       const sourceFps = manifest.source.avgFrameRate || 20;
@@ -252,7 +255,10 @@ export async function applyDensePack({
       });
     }
     for (const bucket of buckets) {
-      for (const item of bucket) item.buffer = null;
+      for (const item of bucket) {
+        if (item.buffer) releaseFrameBuffer(item.buffer);
+        item.buffer = null;
+      }
     }
   }
 

@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { probe, sourceNotices } from './probe.js';
-import { decodeFrames } from './decode.js';
+import { decodeFrames, releaseFrameBuffer } from './decode.js';
 import { getGraySampler, changeScore, createScoreScratch, BLOCK_PX, SAMPLE_W, SAMPLE_H } from './score.js';
 import { slotIndexOf } from './slots.js';
 import { SegmentSheetWriter } from './segment-writer.js';
@@ -10,6 +10,7 @@ import { sanitizeVideoName } from './naming.js';
 import { resolveCommonOptions, outputSupportsAlpha } from './prepare.js';
 import { ManifestSpool, readSheets } from './manifest.js';
 import { PLAN_SCHEMA_VERSION, outputDescriptor } from './plan.js';
+import { ERROR_CODES, withCode } from './errors.js';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
@@ -143,9 +144,14 @@ export async function runAdaptive(options) {
 
   const { ext, layoutCells, perSheet, startSec, endSec } = resolveCommonOptions(options);
   const upperFps = Math.round(maxFps ?? slotsPerSecond);
-  const windowSlotsPerWindow = validateAdaptiveOptions({
-    minFps, maxFps: upperFps, adaptLow, adaptHigh, cellWidth, cellHeight,
-  });
+  let windowSlotsPerWindow;
+  try {
+    windowSlotsPerWindow = validateAdaptiveOptions({
+      minFps, maxFps: upperFps, adaptLow, adaptHigh, cellWidth, cellHeight,
+    });
+  } catch (error) {
+    throw withCode(error, ERROR_CODES.OPTION);
+  }
 
   const info = await probe(input);
   // 输出 JPG 不支持透明，保持黑色合成为兜底；PNG/WebP 保留源帧的透明通道。
@@ -202,15 +208,25 @@ export async function runAdaptive(options) {
       cellWidth, cellHeight, format: ext,
       annotate, gap, stampPos, stampDir,
       outDir, dryRun, quiet, manifest, outputAlpha: preserveAlpha,
+      onProgress: options.onProgress, onSheet: options.onSheet, signal: options.signal,
     });
 
     /** 把当前槽的候选结果放进窗口缓冲。 */
     const storeSlot = () => {
       if (currentSlot < 0 || slotCount === 0) return;
       const local = currentSlot - windowIndex * windowSlotsPerWindow;
-      if (local < 0 || local >= windowCandidates.length) return;
+      if (local < 0 || local >= windowCandidates.length) {
+        for (const c of new Set([slotBest, slotMid])) {
+          if (c?.buffer) releaseFrameBuffer(c.buffer);
+        }
+        return;
+      }
       const hasPeak = slotBest && slotBest.score > noiseFloor;
       const picked = hasPeak ? slotBest : (slotMid ?? slotBest);
+      for (const c of new Set([slotBest, slotMid])) {
+        if (c && c !== picked && c.buffer) releaseFrameBuffer(c.buffer);
+      }
+      if (dryRun && picked.buffer) releaseFrameBuffer(picked.buffer);
       windowCandidates[local] = {
         slotIndex: currentSlot,
         activityScore: slotBest?.score ?? 0,
@@ -252,6 +268,13 @@ export async function runAdaptive(options) {
           slotSec, windowSlots: effectiveSlots,
           candidates: windowCandidates, count,
         });
+        const usedBuffers = new Set(segments.map((s) => s.buffer).filter(Boolean));
+        for (const candidate of windowCandidates) {
+          if (candidate?.buffer && !usedBuffers.has(candidate.buffer)) {
+            releaseFrameBuffer(candidate.buffer);
+            candidate.buffer = null;
+          }
+        }
         for (const segment of segments) {
           segment.slot = cellIndex++;
           await writer.addCell(segment);
@@ -266,7 +289,7 @@ export async function runAdaptive(options) {
 
     for await (const frame of decodeFrames({
       input, cellWidth, cellHeight, start: startSec, end: endSec,
-      hasAlpha: info.hasAlpha, preserveAlpha,
+      hasAlpha: info.hasAlpha, preserveAlpha, signal: options.signal,
     })) {
       decoded++;
       const index = frame.index;
@@ -291,7 +314,10 @@ export async function runAdaptive(options) {
         slotCount = 0;
       }
 
-      if (slotIndex >= totalBaseSlots) continue;
+      if (slotIndex >= totalBaseSlots) {
+        releaseFrameBuffer(frame.buffer);
+        continue;
+      }
 
       const currentGray = grayBuffers[grayIndex];
       graySampler(frame.buffer, currentGray);
@@ -304,9 +330,15 @@ export async function runAdaptive(options) {
         buffer: frame.buffer, pts, frameIndex: index, channels: frame.channels,
         score, globalMAD: change.globalMAD, index: slotCount,
       };
+      const oldBest = slotBest;
+      const oldMid = slotMid;
       if (!slotBest || score > slotBest.score) slotBest = candidate;
       if (slotCount % 2 === 0) slotMid = candidate;
       slotCount++;
+      for (const old of new Set([oldBest, oldMid])) {
+        if (old && old !== slotBest && old !== slotMid && old.buffer) releaseFrameBuffer(old.buffer);
+      }
+      if (candidate !== slotBest && candidate !== slotMid) releaseFrameBuffer(candidate.buffer);
     }
 
     storeSlot();

@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { VpfError, ERROR_CODES, withCode } from './errors.js';
 
 const exec = promisify(execFile);
 
@@ -26,7 +27,7 @@ function findOnPath(name) {
 function resolveBinary(envVar, vendorName, fallback) {
   const fromEnv = process.env[envVar];
   if (fromEnv) {
-    if (!fs.existsSync(fromEnv)) throw new Error(`${envVar} 指向的文件不存在：${fromEnv}`);
+    if (!fs.existsSync(fromEnv)) throw new VpfError(ERROR_CODES.FFMPEG, `${envVar} 指向的文件不存在：${fromEnv}`);
     return fromEnv;
   }
   const onPath = findOnPath(fallback);
@@ -63,7 +64,7 @@ export async function ensureBinaries() {
   ffmpegPath = resolveBinary('VPF_FFMPEG', exe('ffmpeg'), 'ffmpeg');
   ffprobePath = resolveBinary('VPF_FFPROBE', exe('ffprobe'), 'ffprobe');
   if (!usable(ffmpegPath) || !usable(ffprobePath)) {
-    throw new Error('ffmpeg/ffprobe 仍不可用。可运行 npm run install:ffmpeg，或设置 VPF_FFMPEG 与 VPF_FFPROBE');
+    throw new VpfError(ERROR_CODES.FFMPEG, 'ffmpeg/ffprobe 仍不可用。可运行 npm run install:ffmpeg，或设置 VPF_FFMPEG 与 VPF_FFPROBE');
   }
 }
 
@@ -125,7 +126,7 @@ async function probePackets(input) {
  * - 只有一帧的静态图片不是视频或动图，直接拒绝；
  * - 动画 WebP 需要 ffmpeg 支持 ANIM/ANMF，当前构建不支持时明确报错。
  */
-export async function probe(input) {
+async function probeRaw(input) {
   const { stdout } = await exec(ffprobePath, [
     '-v', 'error',
     '-select_streams', 'v:0',
@@ -199,6 +200,15 @@ export async function probe(input) {
     hasAlpha: ALPHA_PIX_FMT.test(pixFmt),
     slotToleranceSeconds: isImage ? IMAGE_SLOT_TOLERANCE_SECONDS : 0,
   };
+}
+
+/** 解析输入源；所有探测与输入错误统一带 E_INPUT 标记。 */
+export async function probe(input) {
+  try {
+    return await probeRaw(input);
+  } catch (error) {
+    throw withCode(error, ERROR_CODES.INPUT);
+  }
 }
 
 /**

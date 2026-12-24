@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { formatTimecode } from './score.js';
 import { textToPathData, measureText } from './text-path.js';
@@ -229,6 +230,7 @@ export async function composeSheet({
   cells, cellWidth, cellHeight, layout, outFile,
   format, quality, annotate = true, gap = 4,
   stampPos = 'tl', stampDir = 'h-lr', outputAlpha = false,
+  wantBuffer = false,
 }) {
   const { cols, rows, cells: totalCells } = parseLayout(layout);
 
@@ -265,6 +267,16 @@ export async function composeSheet({
     },
   }).composite(overlays);
 
+  if (wantBuffer) {
+    const encoder = format === 'png'
+      ? image.png({ compressionLevel: pngLevel(quality) })
+      : format === 'webp'
+        ? image.webp({ quality })
+        : image.jpeg({ quality });
+    const { data } = await encoder.toBuffer({ resolveWithObject: true });
+    if (outFile) await writeFile(outFile, data);
+    return { width, height, cells: totalCells, buffer: data };
+  }
   if (format === 'png') await image.png({ compressionLevel: pngLevel(quality) }).toFile(outFile);
   else if (format === 'webp') await image.webp({ quality }).toFile(outFile);
   else await image.jpeg({ quality }).toFile(outFile);
