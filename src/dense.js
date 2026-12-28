@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { writeFile, rename, rm } from 'node:fs/promises';
 import sharp from 'sharp';
 import { decodeFrames, releaseFrameBuffer } from './decode.js';
 import { VpfError, ERROR_CODES } from './errors.js';

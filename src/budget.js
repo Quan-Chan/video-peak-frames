@@ -562,12 +562,12 @@ export async function runBudget(options) {
   } catch (error) {
     throw withCode(error, ERROR_CODES.BUDGET_INFEASIBLE);
   }
-  const { counts } = allocation;
+  const { counts, lower, upper } = allocation;
   let clampedMinWindows = 0;
   let clampedMaxWindows = 0;
   for (let i = 0; i < windows.length; i++) {
-    if (counts[i] <= Math.floor(minFps * windows[i].duration + 1e-9)) clampedMinWindows++;
-    if (counts[i] >= Math.floor(maxFps * windows[i].duration + 1e-9)) clampedMaxWindows++;
+    if (counts[i] <= lower[i]) clampedMinWindows++;
+    if (counts[i] >= upper[i]) clampedMaxWindows++;
   }
   const segments = planSegments({ records, windows, counts, segmentDuration });
   const plannedSheets = Math.ceil(segments.length / perSheet);

@@ -205,14 +205,15 @@ m.sheets 是 getter，每访问一次就重新读一次磁盘上的 manifest.jso
 | min-fps ↑ | 自适应下限抬高 | 静止段也保底更多帧，整体更接近固定模式 |
 | max-fps ↑ | 基准槽变密 | 段边界量化更细，窗口候选变多，总帧数上限变高；自适应窗口像素缓冲同步变大 |
 | adapt-low ↑ / adapt-high ↓ | 同样的画面被判得更"活跃" | 总帧数上升；两者间距越小越接近二值判断（全上限或全下限） |
+| --adapt-auto | 按本片窗口活动度 P10/P90 自动填默认阈值 | 只填未显式指定的 adapt-low / adapt-high，两个都显式指定时静默失效；开启时先预扫一遍；跨度不足 1 时退回 1 / 40；不改变 min-fps / max-fps 硬边界 |
 | budget-fps ↑ | 总帧数精确变多 | 受 min-fps / max-fps 与可达上限夹；越界直接报错 |
 | budget-decay ↑ | 变化结束后高帧率维持更久 | 总帧数不变；短视频上过大会把分配抹平成近似均匀 |
 
-活动度的绝对量级跨素材差很远。同一批实测素材的逐秒平均局部峰值：PotPlayer 录屏 ≈1、Shelter ≈7、CODM ≈36、CS2 ≈38、Arena ≈91。默认 adapt-low 1 / adapt-high 40 是宽区间，代价是桌面录屏这类低活动素材几乎永远落在 min-fps（18.73 秒素材默认自适应只出 21 张图、平均 4.38 fps，而固定模式是 94 张）。想让自适应真正吃到高帧率，就把 adapt-low / adapt-high 调到该素材的实际量级（实测压到 0.001 / 0.02 后同一段素材立刻打满 max-fps）；先用 --dry-run 看 summary.avgFps 落在哪，再决定往哪边推。
+活动度的绝对量级跨素材差很远（5 段素材的全片均值约 PotPlayer 3、Shelter 7、CODM 19、CS2 34、Arena 66），但同一素材内部的逐秒起伏同样很大。默认 adapt-low 1 / adapt-high 40 是宽区间，在实测 5 段素材上都能区分忙闲：PotPlayer 从 2.0 拉到 15.0 fps（19 窗中 11 窗贴下限）、Shelter 3.0–19.0 fps（0 窗贴边）、CODM 3.0–20.0 fps（4 窗贴上限）、CS2 3.0–20.0 fps（14/28 窗贴上限）、Arena 10.4–20.0 fps（8/10 窗贴上限）。想判断默认阈值是否被压住，看 --dry-run 存档的 summary.clampedMinWindows / clampedMaxWindows；想按本片分布自动定阈用 --adapt-auto（只填未显式指定的阈值，两个都显式指定时静默失效，开启时多一遍预扫，跨度不足退回 1 / 40）。
 
 需要注意的静默失效：
 
-- 固定模式完全忽略 --min-fps / --max-fps / --budget-fps / --budget-decay / --adapt-low / --adapt-high。
+- 固定模式完全忽略 --min-fps / --max-fps / --budget-fps / --budget-decay / --adapt-low / --adapt-high / --adapt-auto。
 - 预算模式完全不读 --slots-per-second。
 - 自适应模式下 --slots-per-second 只在没给 --max-fps 时起作用，而 manifest 的 params.slotsPerSecond 记的其实是 max-fps。
 - --noise-floor 任何模式下都不改变帧数/图片数/段时长，只改选中哪一帧。

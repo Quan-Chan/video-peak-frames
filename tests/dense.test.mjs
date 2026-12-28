@@ -120,6 +120,29 @@ test('3x3 每格 2x2：一张图 36 帧', async () => {
   assert.equal(new Set(rects.map((r) => r.join(','))).size, 36);
 });
 
+test('密集打包 + 自适应自动阈值 + 存档：组合运行结构自洽', async () => {
+  const outDir = path.join(tmp, 'combo');
+  const progress = [];
+  const sheetBuffers = [];
+  const manifest = await run({
+    ...BASE, input: src60, outDir, end: 1.0,
+    adaptive: true, adaptAuto: true, minFps: 2, maxFps: 20,
+    densePack: true, denseCellsPerSheet: 1, dryRun: true,
+    onProgress: (event) => progress.push(event),
+    onSheet: (sheet) => sheetBuffers.push(sheet),
+  });
+  assert.equal(manifest.imagesWritten, false);
+  assert.equal(manifest.params.adaptAuto, true);
+  assert.equal(manifest.params.densePack, true);
+  assert.equal(manifest.output.maxSubFrames, 4);
+  assert.equal(sheetBuffers.length, 0, 'dry-run 不应触发图片 Buffer 回调');
+  assert.equal(progress.length, manifest.summary.sheets);
+  const expectedFrames = manifest.sheets.flatMap((s) => s.cells).reduce((sum, c) => (
+    sum + (c.kind === 'quad' ? c.subCells.filter((sub) => !sub.unused).length : (c.empty ? 0 : 1))
+  ), 0);
+  assert.equal(manifest.summary.frames, expectedFrames);
+});
+
 test('密集打包开启时 onSheet 只触发一次且拿到的就是最终四格图片', async () => {
   const outDir = path.join(tmp, 'dense-cb');
   const events = [];

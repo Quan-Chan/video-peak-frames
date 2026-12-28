@@ -5,7 +5,7 @@ export const PLAN_SCHEMA_VERSION = 1;
 
 /**
  * 输出几何描述。供存档顶层 output 段与每格 rect 共用，
- * 确保 --dry-run 与全量运行describe的是同一套坐标。
+ * 确保 --dry-run 与全量运行描述的是同一套坐标。
  */
 export function outputDescriptor({ layout, cellWidth, cellHeight, gap = 4, perSheet, maxSubFrames = 1 }) {
   const { cols, rows, cells: layoutCells } = parseLayout(layout);
