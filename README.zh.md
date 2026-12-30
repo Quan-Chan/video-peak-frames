@@ -106,8 +106,11 @@ node bin/cli.mjs input.mp4 -o out --start 5 --end 10 --slots-per-second 10
 node bin/cli.mjs input.mp4 -o out --layout 2x1 --frames-per-sheet 2 --stamp-pos 右下 --stamp-dir 竖向
 node bin/cli.mjs input.mp4 -o out --adaptive
 node bin/cli.mjs input.mp4 -o out --adaptive --min-fps 1 --max-fps 30 --adapt-low 0.5 --adapt-high 20
+node bin/cli.mjs input.mp4 -o out --adaptive --adapt-auto
 node bin/cli.mjs input.mp4 -o out --budget
 node bin/cli.mjs input.mp4 -o out --budget --budget-fps 10 --max-fps 30
+node bin/cli.mjs input.mp4 -o out --dense-pack
+node bin/cli.mjs input.mp4 -o out --layout 3x3 --dense-pack --dense-cells 9 --dense-novelty 0.35
 ```
 
 `--dry-run` 正常完成分析决策并输出完整结果存档 `manifest.json`，不生成图片。`--help` 输出全部参数。
